@@ -1,0 +1,655 @@
+// 文書を方眼に割り付ける。
+import GithubSlugger from "github-slugger";
+import { imageSize } from "image-size";
+import type { Blockquote, Code, Heading, Image, List, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
+import { toString } from "mdast-util-to-string";
+import { SpecError } from "./error.ts";
+import { Grid } from "./grid.ts";
+import { parseSpec, type Doc } from "./parse.ts";
+import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
+import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
+import { resolveTheme, type LoadFile, type Theme } from "./theme.ts";
+import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
+
+export interface DiagramSource { code: string; line: number }
+export interface Diagram { data: Uint8Array; width: number; height: number; title: string; alt: string }
+
+export interface ConvertOptions {
+  /** テーマの名前、YAML のパス、または設定のまとまり。省略すると front matter の theme に従う */
+  theme?: unknown;
+  /** 画像、テーマ、Excel の雛形を読む。パスは原稿に書かれたまま渡す */
+  loadFile?: LoadFile;
+  /** Mermaid を PNG にする。渡された順に、同じ数だけ返す */
+  renderDiagrams?: (sources: DiagramSource[], theme: Theme["mermaid"]) => Promise<Diagram[]>;
+  onWarning?: (message: string) => void;
+}
+
+// 用紙の大きさ(インチ、縦置き)。番号は Excel の paperSize
+const PAPER: Record<number, readonly [number, number]> = { 1: [8.5, 11], 8: [11.69, 16.54], 9: [8.27, 11.69], 12: [10.12, 14.33], 13: [7.17, 10.12] };
+// 列の幅は、プリンターや表示環境で数 % 変わる。はみ出すと1列だけ次のページに送られるので、その分を空けておく
+const SAFE_WIDTH = 0.95;
+const SAFE_HEIGHT = 0.98;
+
+interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
+interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
+
+const plain = (runs: Run[]) => runs.map((r) => r.text).join("");
+
+class Renderer {
+  readonly doc: Doc;
+  readonly theme: Theme;
+  readonly warn: (m: string) => void;
+  readonly layout: Layout;
+  readonly pageRows: number;
+  /** 本文を置く範囲。見出しは左端から、本文は1マス下げて置く */
+  readonly left: number;
+  readonly width: number;
+  readonly coverSheet?: TemplateSheet;
+  readonly bodySheet?: TemplateSheet;
+  readonly fixed: boolean;
+  readonly toc: TocEntry[] = [];
+  readonly grids: Grid[] = [];
+  /** 本文の中のリンク。飛び先の章がまだないことがあるので、最後に付ける */
+  readonly anchors: { grid: Grid; row: number; col: number; rows: number; cols: number; slug: string }[] = [];
+  readonly pictures: Map<RootContent, Picture | string>;
+  readonly definitions = new Map<string, string>();
+  #figure = 0;
+  #numbers: number[] = [];
+  #numbered: boolean;
+  #slugger = new GithubSlugger();
+  #names = new Set<string>();
+  #listDepth = 0;
+  #missing = new Set<string>();
+
+  constructor(doc: Doc, theme: Theme, template: Template | undefined, pictures: Map<RootContent, Picture | string>, warn: (m: string) => void) {
+    this.doc = doc;
+    this.theme = theme;
+    this.warn = warn;
+    this.pictures = pictures;
+    this.fixed = isFixedPitch(theme.text.font);
+    const { page } = theme;
+    const cols = page.columns ?? (page.orientation === "landscape" ? 60 : 40);
+    let layout: Omit<Layout, "scale"> = {
+      columns: cols, cellW: page.cell, cellH: page.cell, titleRows: 0,
+      gridlines: page.gridlines, orientation: page.orientation, paper: 9, margins: page.margins,
+    };
+    this.left = 1;
+    this.width = cols - 2;
+    if (template) {
+      this.coverSheet = template.sheets.find((s) => s.name === theme.labels.cover);
+      const marker = template.sheets.map((s) => ({ s, at: [...s.cells].find(([, c]) => cellText(c.value).trim() === "{{body}}")?.[0] })).find((x) => x.at);
+      if (!this.coverSheet && !marker) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
+      if (marker) {
+        const { s } = marker;
+        const [row, col] = marker.at!.split(",").map(Number) as [number, number];
+        this.bodySheet = s;
+        this.left = col;
+        this.width = s.merges.find((m) => m.row === row && m.col === col)?.cols ?? s.colPx.length - col * 2;
+        if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
+        if (this.width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${this.width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
+        if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
+        if (theme.text.size * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${theme.text.size}pt の文字が入りません`);
+        if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
+        layout = {
+          columns: s.colPx.length, cellW: s.colPx[0]!, cellH: s.rowPx[row]!, rowPx: s.rowPx.slice(0, row), titleRows: row,
+          gridlines: s.gridlines, orientation: s.orientation, paper: PAPER[s.paper] ? s.paper : 9, margins: s.margins ?? page.margins,
+        };
+      }
+    }
+    // 「横1ページに合わせる」設定にすると Excel は手動の改ページを無視するので、倍率を計算して指定する
+    const [short, long] = PAPER[layout.paper]!;
+    const [pw, ph] = layout.orientation === "landscape" ? [long, short] : [short, long];
+    const m = layout.margins;
+    const scale = Math.min(100, Math.floor(((pw - m.left - m.right) * 96 / (layout.columns * layout.cellW)) * 100 * SAFE_WIDTH));
+    if (scale < 10) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
+    this.layout = { ...layout, scale };
+    const titlePx = (layout.rowPx ?? []).reduce((a, b) => a + b, 0);
+    this.pageRows = Math.floor(((ph - m.top - m.bottom) * 96 / (scale / 100) * SAFE_HEIGHT - titlePx) / layout.cellH);
+    if (this.pageRows < 20) throw new SpecError(`1ページに本文が ${this.pageRows} 行しか入りません。余白か、雛形の {{body}} より上の行を減らしてください`);
+
+    const top = doc.body.find((n): n is Heading => n.type === "heading" && n.depth === 1);
+    this.#numbered = theme.numbering === "auto" ? !(top && /^(第?\d+|\d+[.．])/.test(toString(top))) : theme.numbering;
+    for (const n of doc.body) if (n.type === "definition") this.definitions.set(n.identifier, n.url);
+  }
+
+  /** {{title}} などを文書の情報に置き換える。書かれていない項目は空にする */
+  fill(text: string, extra: Record<string, string> = {}, escape = (s: string) => s): string {
+    return text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, key: string) => {
+      const value = extra[key] ?? this.doc.fields[key];
+      if (value === undefined && !FIELDS.has(key) && !this.#missing.has(key)) {
+        this.#missing.add(key);
+        this.warn(`{{${key}}} に入れる値が front matter にありません。空にしました`);
+      }
+      return key in extra ? value! : escape(value ?? "");
+    });
+  }
+
+  /** cols マスに入る全角文字の数 */
+  chars(cols: number, size = this.theme.text.size): number {
+    return ((cols * this.layout.cellW - 6) * 0.97) / (size * 96 / 72);
+  }
+  /** 文字を収めるのに要る行数 */
+  lines(text: string, cols: number, size = this.theme.text.size): number {
+    const lines = wrap(text, this.chars(cols, size), this.fixed).length;
+    return Math.ceil(lines * Math.max(1, (size * 1.35) / (this.layout.cellH * 0.75)));
+  }
+  box(line: Line | null = this.theme.table.line, color = this.theme.table.lineColor): Border | undefined {
+    const e = line && { line, color };
+    return e ? { left: e, right: e, top: e, bottom: e } : undefined;
+  }
+
+  /** シート名に使えない文字を除き、重ならない名前を決める */
+  claim(name: string): string {
+    const clean = name.replace(/[\\/?*:[\]\u0000-\u001f]/g, " ").replace(/^'+|'+$/g, "").trim() || this.theme.labels.body;
+    let unique = clean.slice(0, 31);
+    // Excel は大文字と小文字だけが違うシート名も重複とみなす
+    for (let i = 2; this.#names.has(unique.toLowerCase()); i++) unique = `${clean.slice(0, 28)}(${i})`;
+    this.#names.add(unique.toLowerCase());
+    return unique;
+  }
+
+  sheet(name: string): Grid {
+    const unique = this.claim(name);
+    const g = new Grid(unique, this.layout, this.pageRows);
+    const t = this.bodySheet;
+    if (t) {
+      stamp(g, t, this.layout.titleRows, (v) => this.fill(v, { sheet: unique }));
+      g.fullPages = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom !== undefined;
+    }
+    return g;
+  }
+
+  // ---- 文字
+
+  runs(nodes: PhrasingContent[], style: Omit<Run, "text"> = {}): Run[] {
+    return nodes.flatMap((n): Run[] => {
+      switch (n.type) {
+        case "text": return [{ ...style, text: joinLines(n.value) }];
+        case "strong": return this.runs(n.children, { ...style, bold: true });
+        case "emphasis": return this.runs(n.children, { ...style, italic: true });
+        case "delete": return this.runs(n.children, { ...style, strike: true });
+        case "inlineCode": return [{ ...style, color: this.theme.code.inlineColor, text: n.value }];
+        case "break": return [{ ...style, text: "\n" }];
+        case "link": case "linkReference": {
+          const url = n.type === "link" ? n.url : this.definitions.get(n.identifier) ?? "";
+          const label = this.runs(n.children, { ...style, color: this.theme.link.color, underline: true });
+          // セルの一部だけをリンクにすることはできないので、紙でも分かるように URL を添える
+          return !this.theme.link.showUrl || url.startsWith("#") || !url || plain(label) === url || `mailto:${plain(label)}` === url
+            ? label : [...label, { ...style, text: `（${url}）` }];
+        }
+        case "image": case "imageReference":
+          this.warn(`${n.position?.start.line} 行目: 文の途中の画像は貼れません。前後に空行を入れてください`);
+          return [{ ...style, text: `[画像: ${n.alt ?? ""}]` }];
+        case "html":
+          if (/^<br\s*\/?>$/i.test(n.value)) return [{ ...style, text: "\n" }];
+          if (!n.value.startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました: ${n.value}`);
+          return [];
+        case "footnoteReference":
+          this.warn(`${n.position?.start.line} 行目: 脚注にはまだ対応していません`);
+          return [{ ...style, text: `[${n.identifier}]` }];
+        default: return [];
+      }
+    }).filter((r) => r.text);
+  }
+
+  /** 範囲に文字を置き、使った行数だけ進む */
+  text(g: Grid, col: number, cols: number, runs: Run[], style: Style = {}): void {
+    const rows = this.lines(plain(runs), cols, style.font?.size);
+    g.need(Math.min(rows, this.pageRows));
+    g.put({ row: g.row, col, rows, cols }, simplify(runs), { wrap: true, v: "top", ...style });
+    g.row += rows;
+  }
+
+  // ---- ブロック
+
+  blocks(g: Grid, nodes: RootContent[], col: number, cols: number, tight = false): void {
+    nodes.forEach((n, i) => {
+      if (n.type === "definition") return;
+      if (i > 0 && !tight && nodes[i - 1]!.type !== "heading") g.gap();
+      this.block(g, n, nodes.slice(i + 1).find((x) => x.type !== "definition" && x.type !== "html"), col, cols);
+    });
+  }
+
+  block(g: Grid, n: RootContent, next: RootContent | undefined, col: number, cols: number): void {
+    const picture = this.pictures.get(n);
+    if (picture !== undefined) return this.figure(g, picture, col, cols);
+    switch (n.type) {
+      case "heading": return this.heading(g, n, next, cols);
+      case "paragraph": return this.paragraph(g, n, col, cols);
+      case "list": return this.list(g, n, col, cols);
+      case "table": return this.table(g, n, col, cols);
+      case "code": return this.code(g, n, col, cols);
+      case "blockquote": return this.quote(g, n, col, cols);
+      case "thematicBreak":
+        g.need(1);
+        g.frame({ row: g.row, col, rows: 1, cols }, { border: { bottom: { line: "thin", color: this.theme.table.lineColor } } });
+        g.row++;
+        return;
+      case "html":
+        if (/^<!--\s*pagebreak\s*-->$/i.test(n.value.trim())) g.pageBreak();
+        else if (!n.value.trim().startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
+        return;
+      case "footnoteDefinition":
+        return this.text(g, col, cols, [{ text: `[${n.identifier}] ${toString(n)}` }]);
+      default: this.warn(`${n.position?.start.line} 行目: ${n.type} には対応していません`);
+    }
+  }
+
+  /** 見出しだけがページの最後に残らないように、続く内容の最初の部分の行数を見積もる */
+  firstRows(n: RootContent | undefined, cols: number): number {
+    if (!n || n.type === "heading") return 3;
+    const p = this.pictures.get(n);
+    if (p !== undefined) return typeof p === "string" ? 2 : Math.ceil(this.fit(p, cols).height / this.layout.cellH) + 1;
+    if (n.type === "table") return 6;
+    return 3;
+  }
+
+  heading(g: Grid, n: Heading, next: RootContent | undefined, bodyCols: number): void {
+    const d = n.depth;
+    const title = plain(this.runs(n.children));
+    let label = title;
+    if (this.#numbered) {
+      this.#numbers = Array.from({ length: d }, (_, i) => (this.#numbers[i] ?? (i === d - 1 ? 0 : 1)) + (i === d - 1 ? 1 : 0));
+      label = `${this.#numbers.join(".")}${d === 1 ? "." : ""} ${title}`;
+    }
+    const h = this.theme.headings[`h${d}`];
+    const cols = this.width;
+    const rows = Math.max(h.rows, this.lines(label, cols - 1, h.size));
+    if (!g.atPageTop) g.gap(1);
+    g.need(rows + this.firstRows(next, bodyCols));
+    this.toc.push({ depth: d, label, grid: g, row: g.row, page: g.page, slug: this.#slugger.slug(title) });
+    g.put({ row: g.row, col: this.left, rows, cols }, label, {
+      font: { bold: h.bold, size: h.size, color: h.color }, fill: h.fill ?? undefined,
+      border: h.line ? { bottom: { line: h.line, color: h.lineColor } } : undefined, wrap: true, v: "center",
+    });
+    g.row += rows;
+    if (h.rows > 1 && next?.type !== "heading") g.gap();
+  }
+
+  paragraph(g: Grid, n: Paragraph, col: number, cols: number): void {
+    const start = g.row;
+    this.text(g, col, cols, this.runs(n.children));
+    const only = n.children.length === 1 ? n.children[0]! : undefined;
+    if (only?.type === "link") {
+      const area = { row: start, col, rows: 1, cols };
+      if (only.url.startsWith("#")) this.anchors.push({ grid: g, ...area, slug: decodeURIComponent(only.url.slice(1)) });
+      else if (/^(https?|mailto):/i.test(only.url)) g.links.push({ ...area, url: only.url });
+    }
+  }
+
+  list(g: Grid, n: List, col: number, cols: number): void {
+    const last = (n.start ?? 1) + n.children.length - 1;
+    const { bullets } = this.theme.list;
+    const bullet = bullets[Math.min(this.#listDepth++, bullets.length - 1)]!;
+    const markCols = n.ordered && last >= 10 ? 2 : 1;
+    n.children.forEach((item, i) => {
+      if (i > 0 && n.spread) g.gap();
+      const mark = item.checked != null ? (item.checked ? "☑" : "☐") : n.ordered ? `${(n.start ?? 1) + i}.` : bullet;
+      const [first, ...rest] = item.children;
+      // 印と本文が別のページに分かれないよう、先に場所を確保する
+      g.need(first?.type === "paragraph" ? Math.min(this.lines(plain(this.runs(first.children)), cols - markCols), this.pageRows) : 1);
+      g.put({ row: g.row, col, rows: 1, cols: markCols }, mark, { v: "top", h: n.ordered ? "right" : "center" });
+      if (first) this.block(g, first, rest[0], col + markCols, cols - markCols);
+      else g.row++;
+      for (const [k, child] of rest.entries()) {
+        if (child.type !== "list" || item.spread) g.gap();
+        this.block(g, child, rest[k + 1], col + markCols, cols - markCols);
+      }
+    });
+    this.#listDepth--;
+  }
+
+  table(g: Grid, n: Table, col: number, cols: number): void {
+    const [head, ...body] = n.children.map((r) => r.children.map((c) => this.runs(c.children)));
+    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined));
+  }
+
+  rows(g: Grid, head: Run[][], body: Run[][][], col: number, cols: number, align: (Style["h"])[] = []): void {
+    if (head.length > cols) throw new SpecError(`列が ${head.length} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
+    const look = this.theme.table;
+    const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
+    const widths = this.columnWidths([head, ...body], cols);
+    const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]!)));
+    const draw = (row: Run[][], rows: number, isHead: boolean) => {
+      let x = col;
+      widths.forEach((w, i) => {
+        g.put({ row: g.row, col: x, rows, cols: w }, simplify(row[i] ?? []), {
+          border: this.box(), wrap: true, v: "center", h: isHead ? "center" : align[i] ?? "left", fill: isHead ? look.headFill ?? undefined : undefined,
+        });
+        x += w;
+      });
+      g.row += rows;
+    };
+    const headRows = measure(bold);
+    g.need(headRows + (body[0] ? measure(body[0]) : 0));
+    draw(bold, headRows, true);
+    for (const row of body) {
+      const rows = measure(row);
+      // 表がページをまたぐときは、次のページの先頭にも見出し行を付ける
+      if (g.need(rows)) draw(bold, headRows, true);
+      draw(row, rows, false);
+    }
+  }
+
+  /** 表の列幅をマスの数で決める。合計は必ず cols になる */
+  columnWidths(rows: Run[][][], cols: number): number[] {
+    const count = rows[0]!.length;
+    const em = this.theme.text.size * 96 / 72;
+    const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + 6) / this.layout.cellW));
+    const cell = (i: number) => rows.map((r) => plain(r[i] ?? []));
+    const natural = Array.from({ length: count }, (_, i) => units(Math.max(1, ...cell(i).flatMap((t) => t.split("\n").map((l) => textWidth(l, this.fixed))))));
+    const least = Array.from({ length: count }, (_, i) => Math.min(natural[i]!, units(Math.max(2, ...cell(i).map((t) => longestUnit(t, this.fixed))))));
+    const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+    const pick = (score: (i: number) => number) => natural.reduce((best, _, i) => (score(i) > score(best) ? i : best), 0);
+    if (sum(natural) <= cols) {
+      const w = [...natural];
+      w[pick((i) => natural[i]!)]! += cols - sum(natural); // 余りは、いちばん長い列に渡す
+      return w;
+    }
+    const w = [...least];
+    while (sum(w) > cols) w[pick((i) => w[i]!)]!--;
+    while (sum(w) < cols) w[pick((i) => natural[i]! / w[i]!)]!++;
+    return w;
+  }
+
+  code(g: Grid, n: Code, col: number, cols: number): void {
+    const look = this.theme.code;
+    const lines = n.value.replaceAll("\t", "    ").split("\n").flatMap((l) => hardWrap(l, this.chars(cols - 1), this.fixed));
+    g.need(Math.min(lines.length, 5));
+    let start = g.row;
+    const close = () => g.frame({ row: start, col, rows: g.row - start, cols }, { fill: look.fill ?? undefined, border: this.box(look.line, look.lineColor) });
+    for (const line of lines) {
+      if (g.need(1) && g.row > start) { close(); start = g.row; } // 枠はページごとに閉じる
+      g.cells.set(`${g.row},${col}`, { style: { v: "center" } });
+      g.cells.set(`${g.row},${col + 1}`, { value: line, style: { v: "center" } });
+      g.row++;
+    }
+    close();
+  }
+
+  quote(g: Grid, n: Blockquote, col: number, cols: number): void {
+    const look = this.theme.quote;
+    const labels: Record<string, string> = { NOTE: "補足", TIP: "ヒント", IMPORTANT: "重要", WARNING: "警告", CAUTION: "注意" };
+    let children = n.children as RootContent[];
+    const p = children[0];
+    const t = p?.type === "paragraph" ? p.children[0] : undefined;
+    const alert = t?.type === "text" ? /^\[!(\w+)\]\s*/.exec(t.value) : null;
+    const start = g.row;
+    if (alert && labels[alert[1]!] && p?.type === "paragraph" && t?.type === "text") {
+      this.text(g, col + 1, cols - 1, [{ text: labels[alert[1]!]!, bold: true }]);
+      const rest = [{ ...t, value: t.value.slice(alert[0].length) }, ...p.children.slice(1)];
+      children = [...(toString(rest) ? [{ ...p, children: rest }] : []), ...children.slice(1)];
+    }
+    this.blocks(g, children, col + 1, cols - 1);
+    g.frame({ row: start, col, rows: g.row - start, cols }, { fill: look.fill ?? undefined, border: look.bar ? { left: { line: look.bar, color: look.barColor } } : undefined });
+  }
+
+  fit(p: { width: number; height: number }, cols: number): { width: number; height: number } {
+    const k = Math.min(1, (cols * this.layout.cellW) / p.width, ((this.pageRows - 6) * this.layout.cellH) / p.height);
+    return { width: p.width * k, height: p.height * k };
+  }
+
+  figure(g: Grid, p: Picture | string, col: number, cols: number): void {
+    if (typeof p === "string") return this.text(g, col, cols, [{ text: p, color: "C00000" }]);
+    const { width, height } = this.fit(p, cols);
+    const rows = Math.ceil(height / this.layout.cellH);
+    g.need(rows + (p.caption ? 1 : 0));
+    const { cellW } = this.layout;
+    const left = (cols * cellW - width) / 2;
+    g.pictures.push({ row: g.row, col: col + Math.floor(left / cellW), offsetX: left % cellW, width, height, data: p.data, ext: p.ext, alt: p.alt });
+    g.row += rows;
+    if (p.caption) {
+      const label = this.theme.labels.figure.replaceAll("{n}", String(++this.#figure)).replaceAll("{text}", () => p.caption);
+      const n = this.lines(label, cols);
+      g.put({ row: g.row, col, rows: n, cols }, label, { h: "center", wrap: true });
+      g.row += n;
+    }
+  }
+
+  // ---- 文書全体
+
+  body(): void {
+    const split = this.theme.sheets.splitByChapter;
+    const chapters: RootContent[][] = [];
+    for (const n of this.doc.body) {
+      if (!chapters.length || (split && n.type === "heading" && n.depth === 1 && chapters.at(-1)!.some((x) => x.type !== "definition"))) chapters.push([]);
+      chapters.at(-1)!.push(n);
+    }
+    chapters.forEach((nodes, i) => {
+      const h = nodes.find((n): n is Heading => n.type === "heading");
+      const own = split && h?.depth === 1 && nodes.indexOf(h) === 0;
+      const chapter = this.#numbered ? `${(this.#numbers[0] ?? 0) + 1}.` : "";
+      const g = this.sheet(own ? `${chapter}${toString(h)}` : this.theme.labels.body);
+      g.row++;
+      this.blocks(g, nodes, this.left + 1, this.width - 1);
+      this.grids.push(g);
+    });
+  }
+
+  cover(): Grid {
+    const { doc: d, theme, layout } = this;
+    const { cover: look, labels } = theme;
+    const t = this.coverSheet;
+    if (t) {
+      const g = new Grid(this.claim(labels.cover), {
+        columns: t.colPx.length, cellW: layout.cellW, cellH: layout.cellH, colPx: t.colPx, rowPx: t.rowPx, titleRows: 0,
+        gridlines: t.gridlines, orientation: t.orientation, paper: PAPER[t.paper] ? t.paper : 9, scale: "fit", margins: t.margins ?? theme.page.margins,
+      }, t.rowPx.length);
+      stamp(g, t, t.rowPx.length, (v) => this.fill(v, { sheet: labels.cover }));
+      g.row = t.rowPx.length;
+      return g;
+    }
+    // 雛形がないときは、本文と同じ方眼に、枠を付けずに置く
+    const c = layout.columns;
+    const g = new Grid(this.claim(labels.cover), { ...layout, rowPx: undefined, titleRows: 0 }, this.pageRows);
+    const at = (row: number, col: number, cols: number, value: string, style: Style) => {
+      const rows = this.lines(value, cols, style.font?.size);
+      g.put({ row, col, rows, cols }, value, { wrap: true, ...style });
+      return row + rows;
+    };
+    if (d.documentId) at(2, c - 16, 15, this.fill(labels.documentId), { h: "right" });
+    if (d.client) at(6, 2, c - 4, d.client, { font: { size: 14 } });
+    const base = Math.floor(this.pageRows * 0.3);
+    let row = at(base, 2, c - 4, d.title || "無題", { font: { size: look.titleSize, bold: true }, h: "center" });
+    if (d.subtitle) row = at(row + 1, 2, c - 4, d.subtitle, { font: { size: look.subtitleSize }, h: "center" });
+    if (look.line) {
+      const edge = { line: look.line, color: look.lineColor };
+      g.frame({ row: base - 2, col: 2, rows: 1, cols: c - 4 }, { border: { bottom: edge } });
+      g.frame({ row: row + 1, col: 2, rows: 1, cols: c - 4 }, { border: { top: edge } });
+    }
+    row = Math.max(row + 5, Math.floor(this.pageRows * 0.6));
+    for (const v of [d.version && this.fill(labels.version), d.date, d.author]) if (v) row = at(row, 2, c - 4, v, { font: { size: 12 }, h: "center" }) + 1;
+    // 押印欄
+    const w = 4;
+    const top = this.pageRows - 7;
+    d.approval.slice(0, Math.floor((c - 4) / w)).forEach((name, i, all) => {
+      const col = c - 2 - w * (all.length - i);
+      g.put({ row: top, col, rows: 1, cols: w }, name, { h: "center", border: this.box(), fill: theme.table.headFill ?? undefined });
+      g.put({ row: top + 1, col, rows: 4, cols: w }, undefined, { border: this.box() });
+    });
+    g.row = Math.max(row, this.pageRows);
+    return g;
+  }
+
+  title(g: Grid, text: string): void {
+    const { size, color } = this.theme.headings.h1;
+    g.row++;
+    g.put({ row: g.row, col: this.left, rows: 2, cols: this.width }, text, { font: { size, color, bold: true }, h: "center" });
+    g.row += 3;
+  }
+
+  revisions(): Grid {
+    const g = this.sheet(this.theme.labels.revisions);
+    this.title(g, this.theme.labels.revisions);
+    const cell = (text: string): Run[] => [{ text }];
+    this.rows(g, this.theme.labels.revisionColumns.map(cell),
+      this.doc.revisions.map((r) => [r.version, r.date, r.author, r.description].map(cell)), this.left, this.width, ["center", "center", "center", "left"]);
+    return g;
+  }
+
+  /** 目次は本文のあとに作る。先頭のページ番号が分からないので、番号は後から入れる */
+  contents(): { grid: Grid; fill: (pageOf: (e: TocEntry) => number) => void } {
+    const grid = this.sheet(this.theme.labels.toc);
+    this.title(grid, this.theme.labels.toc);
+    const rows: { e: TocEntry; row: number; rows: number }[] = [];
+    for (const e of this.toc.filter((x) => x.depth <= this.theme.sheets.tocDepth)) {
+      const n = this.lines(e.label, this.width - 2 - e.depth);
+      if (e.depth === 1) grid.gap();
+      grid.need(n);
+      rows.push({ e, row: grid.row, rows: n });
+      grid.row += n;
+    }
+    return {
+      grid,
+      fill: (pageOf) => {
+        for (const { e, row, rows: n } of rows) {
+          const cols = this.width - 2 - e.depth;
+          const font = { bold: e.depth === 1 };
+          const border: Border = { bottom: { line: "dotted", color: "808080" } };
+          grid.put({ row, col: this.left - 1 + e.depth, rows: n, cols }, e.label, { font, border, wrap: true });
+          grid.put({ row, col: this.left - 1 + e.depth + cols, rows: n, cols: 3 }, String(pageOf(e)), { font, border, h: "right", v: "bottom" });
+          grid.links.push({ row, col: this.left - 1 + e.depth, rows: 1, cols: 1, location: this.location(e) });
+        }
+      },
+    };
+  }
+
+  build(): Uint8Array {
+    const { doc, theme } = this;
+    const s = theme.sheets;
+    const front: Grid[] = [];
+    // 名前の重複を避けるため、前付けのシート名を先に押さえる
+    const cover = s.cover ? this.cover() : undefined;
+    if (cover) front.push(cover);
+    if (s.revisions && doc.revisions.length) front.push(this.revisions());
+    const reserved = s.toc ? theme.labels.toc.toLowerCase() : undefined;
+    if (reserved) this.#names.add(reserved);
+    this.body();
+    if (reserved) this.#names.delete(reserved);
+    const toc = s.toc && this.toc.length ? this.contents() : undefined;
+    if (toc) front.push(toc.grid);
+
+    const all = [...front, ...this.grids];
+    const first = new Map<Grid, number>();
+    let page = 1;
+    for (const g of all) { first.set(g, page); page += g.pages; }
+    toc?.fill((e) => first.get(e.grid)! + e.page);
+    for (const { slug, grid, ...area } of this.anchors) {
+      const e = this.toc.find((x) => x.slug === slug);
+      if (e) grid.links.push({ ...area, location: this.location(e) });
+      else this.warn(`リンク先の見出しがありません: #${slug}`);
+    }
+
+    // ヘッダーの & は書式の記号なので重ねる。文字サイズの直後に数字が続くと混ざるため空白を挟む
+    const amp = (v: string) => v.replaceAll("&", "&&");
+    const face = `&"${theme.text.font},標準"&9 `;
+    const bar = (b: Theme["header"]) => ([["L", b.left], ["C", b.center], ["R", b.right]] as const)
+      .map(([k, v]) => [k, this.fill(v, { page: "&P", pages: "&N" }, amp).trim()]).filter(([, v]) => v).map(([k, v]) => `&${k}${face}${v}`).join("");
+    const t = this.bodySheet;
+    const raw = (v: string | undefined) => v && this.fill(v, { page: "&P", pages: "&N" }, amp);
+    const header = t ? raw(t.header) : bar(theme.header);
+    const footer = t ? raw(t.footer) : bar(theme.footer);
+    const c = this.coverSheet;
+    return writeXlsx(all.map((g) => {
+      if (g === cover) return g.data(first.get(g)!, raw(c?.header), raw(c?.footer));
+      if (t) this.sides(g, t);
+      return g.data(first.get(g)!, header, footer);
+    }), { font: { name: theme.text.font, size: theme.text.size, color: theme.text.color }, title: [doc.title, doc.subtitle].filter(Boolean).join(" "), author: doc.author });
+  }
+
+  /** 雛形のページ枠の左右と下の線を、本文のすべてのページに引く */
+  sides(g: Grid, t: TemplateSheet): void {
+    const { titleRows, columns } = this.layout;
+    const left = t.cells.get(`${titleRows},0`)?.style.border?.left;
+    const right = t.cells.get(`${titleRows},${columns - 1}`)?.style.border?.right;
+    const bottom = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom;
+    if (!left && !right && !bottom) return;
+    const starts = [titleRows, ...g.breaks];
+    g.fillPage();
+    starts.forEach((start, i) => {
+      const end = starts[i + 1] ?? g.row;
+      g.frame({ row: start, col: 0, rows: end - start, cols: columns }, { border: { left, right, bottom } });
+    });
+  }
+
+  location(e: TocEntry): string { return `'${e.grid.name.replaceAll("'", "''")}'!${ref(e.row, this.left)}`; }
+}
+
+/** front matter に決まった意味がある項目。書かれていなくても注意は出さない */
+const FIELDS = new Set(["title", "subtitle", "client", "author", "version", "date", "document_id"]);
+
+const cellText = (v: string | Run[] | undefined) => (typeof v === "string" ? v : plain(v ?? []));
+
+/** 雛形のシートの先頭 rows 行を写し、差し込みを埋める */
+function stamp(g: Grid, t: TemplateSheet, rows: number, fill: (text: string) => string): void {
+  for (const [key, cell] of t.cells) {
+    if (Number(key.split(",")[0]) >= rows) continue;
+    const text = cellText(cell.value);
+    // 差し込みの途中で書式が変わっていることがあるので、差し込みのあるセルは1つの書式にまとめる
+    g.cells.set(key, text.includes("{{") ? { ...cell, value: fill(text) } : cell);
+  }
+  for (const m of t.merges) if (m.row + m.rows <= rows) g.merges.push(m);
+  for (const p of t.pictures) if (p.row < rows) g.pictures.push(p);
+}
+
+/** Markdown の改行は空白扱い。ただし和文どうしの間に空白は入れない */
+function joinLines(s: string): string {
+  return s.replace(/([^\n])\n([^\n])/gu, (_, a: string, b: string) => (/[\u0000-\u024f]/.test(a) && /[\u0000-\u024f]/.test(b) ? `${a} ${b}` : a + b));
+}
+
+/** 書式のない文字だけなら、ただの文字列にする */
+function simplify(runs: Run[]): string | Run[] {
+  return runs.every((r) => Object.keys(r).length === 1) ? plain(runs) : runs;
+}
+
+/** 入れ子も含めて、図になるもの(Mermaid と、画像だけの段落)を集める */
+function* figures(nodes: RootContent[]): Generator<Code | Paragraph> {
+  for (const n of nodes) {
+    if (n.type === "code" && n.lang?.toLowerCase() === "mermaid") yield n;
+    else if (n.type === "paragraph" && n.children.length === 1 && n.children[0]!.type === "image") yield n;
+    else if ("children" in n) yield* figures(n.children as RootContent[]);
+  }
+}
+
+async function loadImage(node: Image, load: LoadFile): Promise<Picture | string> {
+  const alt = node.alt ?? "";
+  if (/^[a-z][a-z0-9+.-]+:/i.test(node.url)) return `[画像: ${alt || node.url}] 外部の画像は取り込みません。ファイルに保存して相対パスで指定してください`;
+  let data: Uint8Array;
+  try { data = await load(decodeURIComponent(node.url)); }
+  catch { throw new SpecError(`${node.position?.start.line} 行目の画像を読めません: ${node.url}`); }
+  const size = imageSize(data);
+  const ext = ({ png: "png", jpg: "jpeg", gif: "gif" } as const)[size.type as "png"];
+  if (!ext) return `[画像: ${alt || node.url}] ${size.type} 形式には対応していません。PNG か JPEG にしてください`;
+  return { data, ext, width: size.width, height: size.height, alt: alt || node.url, caption: node.title ?? alt };
+}
+
+export async function convert(markdown: string, options: ConvertOptions = {}): Promise<Uint8Array> {
+  const warn = options.onWarning ?? (() => {});
+  const load: LoadFile = options.loadFile ?? (async (path) => { throw new SpecError(`ファイルを読む方法が渡されていません: ${path}`); });
+  const doc = parseSpec(markdown);
+  const theme = await resolveTheme(options.theme ?? doc.theme, load);
+  let template: Template | undefined;
+  if (theme.excelTemplate) {
+    let data: Uint8Array;
+    try { data = await load(theme.excelTemplate); } catch { throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}`); }
+    template = readTemplate(data, warn);
+  }
+
+  const found = [...figures(doc.body)];
+  const codes = found.filter((n): n is Code => n.type === "code");
+  const pictures = new Map<RootContent, Picture | string>();
+  if (codes.length) {
+    if (!options.renderDiagrams) throw new SpecError("Mermaid の図がありますが、描画する方法が渡されていません");
+    const diagrams = await options.renderDiagrams(codes.map((n) => ({ code: n.value, line: n.position!.start.line })), theme.mermaid);
+    codes.forEach((n, i) => {
+      const d = diagrams[i]!;
+      pictures.set(n, { data: d.data, ext: "png", width: d.width, height: d.height, alt: d.alt, caption: d.title });
+    });
+  }
+  for (const n of found) if (n.type === "paragraph") {
+    const p = await loadImage(n.children[0] as Image, load);
+    if (typeof p === "string") warn(`${n.position?.start.line} 行目: ${p}`);
+    pictures.set(n, p);
+  }
+  return new Renderer(doc, theme, template, pictures, warn).build();
+}

@@ -1,0 +1,156 @@
+// 見た目の決まり(テーマ)。変換のコードは、色や文字の大きさをここからだけ受け取る。
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+import { SpecError } from "./error.ts";
+
+const color = z.string().regex(/^[0-9A-Fa-f]{6}$/, "色は 1F4E79 のような6桁で書いてください").transform((s) => s.toUpperCase());
+const line = z.enum(["hair", "dotted", "thin", "medium", "thick", "double"]);
+const inches = z.number().min(0).max(3);
+
+const heading = z.strictObject({
+  size: z.number().min(6).max(40).describe("文字の大きさ(pt)"),
+  bold: z.boolean(),
+  color,
+  fill: color.nullable().describe("塗りの色。なしは null"),
+  line: line.nullable().describe("下線の種類。なしは null"),
+  lineColor: color,
+  rows: z.number().int().min(1).max(5).describe("見出しに使う最小の行数"),
+});
+
+export const themeSchema = z.strictObject({
+  name: z.string(),
+  page: z.strictObject({
+    orientation: z.enum(["portrait", "landscape"]),
+    columns: z.number().int().min(20).max(160).nullable().describe("横のマスの数。null なら縦40、横60"),
+    cell: z.number().int().min(16).max(40).describe("方眼1マスの大きさ(px)。20px は 15pt"),
+    margins: z.strictObject({ left: inches, right: inches, top: inches, bottom: inches }).describe("余白(インチ)"),
+    gridlines: z.boolean().describe("画面に方眼の線を表示する。印刷には出ない"),
+  }),
+  sheets: z.strictObject({
+    cover: z.boolean(), revisions: z.boolean(), toc: z.boolean(),
+    tocDepth: z.number().int().min(1).max(6),
+    splitByChapter: z.boolean().describe("章ごとにシートを分ける"),
+  }),
+  numbering: z.union([z.boolean(), z.literal("auto")]).describe("見出し番号。auto は、原稿に番号が書かれていなければ付ける"),
+  text: z.strictObject({ font: z.string().min(1), size: z.number().min(8).max(14), color }),
+  headings: z.strictObject({ h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading }),
+  table: z.strictObject({ headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color }),
+  code: z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color }),
+  quote: z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color }),
+  link: z.strictObject({ color, showUrl: z.boolean().describe("リンクの後ろに URL を書く") }),
+  list: z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") }),
+  cover: z.strictObject({ titleSize: z.number().min(10).max(60), subtitleSize: z.number().min(10).max(60), line: line.nullable(), lineColor: color }),
+  mermaid: z.strictObject({ theme: z.string(), variables: z.record(z.string(), z.coerce.string()) }),
+  labels: z.strictObject({
+    cover: z.string().min(1), revisions: z.string().min(1), toc: z.string().min(1), body: z.string().min(1),
+    figure: z.string().describe("{n} は番号、{text} は説明"),
+    revisionColumns: z.array(z.string()).length(4),
+    version: z.string(), documentId: z.string(),
+  }),
+  header: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }).describe("{{title}} などの差し込みと、ページ番号の {{page}} を使える"),
+  footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
+  excelTemplate: z.string().nullable().describe("表紙とページ枠の雛形にする xlsx。このテーマのファイルから見た相対パス"),
+});
+const checkedSchema = themeSchema.refine((t) => t.text.size * 1.35 <= t.page.cell * 0.75, {
+  path: ["text", "size"], message: "文字が方眼1マスの高さに入りません。小さくするか、page.cell を大きくしてください",
+});
+export type Theme = z.infer<typeof themeSchema>;
+
+const h = (size: number, color: string, line: "medium" | "thin" | null, rows: number) =>
+  ({ size, bold: true, color, fill: null, line, lineColor: color, rows });
+
+const standard: Theme = {
+  name: "standard",
+  page: { orientation: "portrait", columns: null, cell: 20, margins: { left: 0.5, right: 0.5, top: 0.8, bottom: 0.7 }, gridlines: true },
+  sheets: { cover: true, revisions: true, toc: true, tocDepth: 3, splitByChapter: true },
+  numbering: "auto",
+  text: { font: "ＭＳ ゴシック", size: 10, color: "000000" },
+  headings: {
+    h1: h(14, "1F4E79", "medium", 2), h2: h(12, "1F4E79", "thin", 2), h3: h(11, "000000", null, 1),
+    h4: h(10.5, "000000", null, 1), h5: h(10.5, "000000", null, 1), h6: h(10.5, "000000", null, 1),
+  },
+  table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040" },
+  code: { fill: "F5F5F5", line: "thin", lineColor: "A6A6A6", inlineColor: "7F3F00" },
+  quote: { fill: "F7F7F7", bar: "thick", barColor: "A6A6A6" },
+  link: { color: "0563C1", showUrl: true },
+  list: { bullets: ["・"] },
+  cover: { titleSize: 24, subtitleSize: 18, line: "medium", lineColor: "1F4E79" },
+  mermaid: { theme: "neutral", variables: {} },
+  labels: {
+    cover: "表紙", revisions: "改訂履歴", toc: "目次", body: "本文", figure: "図 {n}  {text}",
+    revisionColumns: ["版", "日付", "担当", "改訂内容"], version: "第 {{version}} 版", documentId: "文書番号: {{document_id}}",
+  },
+  header: { left: "{{title}} {{subtitle}}", center: "", right: "{{document_id}}" },
+  footer: { left: "", center: "{{page}}", right: "" },
+  excelTemplate: null,
+};
+
+type Json = Record<string, unknown>;
+const isMap = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** failsafe で文字列として読んだ値を、テーマの型に戻す。色の 000000 や 1E4079 は、数に化けないよう文字列のまま残す */
+export function coerce(v: unknown, key = ""): unknown {
+  if (Array.isArray(v)) return v.map((x) => coerce(x));
+  if (isMap(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, coerce(x, k)]));
+  const isColor = /color|fill/i.test(key);
+  if (v === "null" || v === "~" || (v === "" && isColor)) return null;
+  if (isColor) return v;
+  if (v === "true") return true;
+  if (v === "false") return false;
+  return typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+}
+
+/** 白黒で印刷する前提のテーマ。色を使わず、線と太さで見分ける */
+const mono: Json = {
+  name: "mono",
+  headings: {
+    h1: { color: "000000", fill: "D9D9D9", line: null }, h2: { color: "000000", lineColor: "000000" },
+  },
+  table: { headFill: "D9D9D9", lineColor: "000000" },
+  code: { fill: null, lineColor: "000000", inlineColor: "000000" },
+  quote: { fill: null, bar: "double", barColor: "000000" },
+  link: { color: "000000" },
+  cover: { line: "double", lineColor: "000000" },
+};
+
+export const builtinThemes: Record<string, Json> = { standard, mono };
+
+function merge(base: Json, over: Json): Json {
+  const out: Json = { ...base };
+  for (const [k, v] of Object.entries(over)) out[k] = isMap(v) && isMap(base[k]) ? merge(base[k] as Json, v) : v;
+  return out;
+}
+
+/** 相対パスを、それが書かれていたファイルの場所からのパスに直す */
+export function besides(file: string | undefined, path: string): string {
+  if (!file || /^([\\/]|[a-z]:)/i.test(path)) return path;
+  return file.slice(0, Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1) + path;
+}
+
+export type LoadFile = (path: string) => Promise<Uint8Array>;
+
+/** 名前、YAML のパス、または差分のオブジェクトから、テーマを組み立てる */
+export async function resolveTheme(source: unknown, load: LoadFile): Promise<Theme> {
+  const collect = async (src: unknown, from: string | undefined, depth: number): Promise<Json> => {
+    if (depth > 10) throw new SpecError("テーマの extends が循環しています");
+    if (src === undefined) return standard;
+    if (typeof src === "string") {
+      if (Object.hasOwn(builtinThemes, src)) return merge(standard, builtinThemes[src]!);
+      const path = besides(from, src);
+      let own: unknown;
+      // JSON は YAML としても読めるので、.json のテーマも同じように使える
+      try { own = coerce(parseYaml(new TextDecoder().decode(await load(path)), { schema: "failsafe" })); }
+      catch (e) { throw new SpecError(`テーマ ${src} を読めません。組み込みのテーマは ${Object.keys(builtinThemes).join("、")} です。\n${(e as Error).message}`); }
+      return collect(own, path, depth + 1);
+    }
+    if (!isMap(src)) throw new SpecError("テーマは、名前か YAML のパスか、設定のまとまりで指定してください");
+    const { extends: parent, $schema: _, ...own } = src;
+    if (typeof own.excelTemplate === "string") own.excelTemplate = besides(from, own.excelTemplate);
+    return merge(await collect(parent, from, depth + 1), own);
+  };
+  const result = checkedSchema.safeParse(await collect(source, undefined, 0));
+  if (!result.success) {
+    throw new SpecError(`テーマの設定に誤りがあります\n${result.error.issues.map((i) => `  ${i.path.join(".") || "(全体)"}: ${i.message}`).join("\n")}`);
+  }
+  return result.data;
+}

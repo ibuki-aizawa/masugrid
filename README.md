@@ -1,0 +1,121 @@
+# Masugrid
+
+Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel 方眼紙に変換します。
+
+仕様書は Markdown のまま Git で管理し、お客様に出すときだけ Excel にする、という使い方のための道具です。
+
+> 開発中の試作です。見た目は LibreOffice で確認しています。**Microsoft Excel での表示と印刷は、まだ確認していません。**
+
+![標準のテーマで変換した例](docs/standard.png)
+
+## 使い方
+
+Node.js 22.18 以上が必要です。
+
+```sh
+npm install
+npm run build
+node dist/cli.js examples/spec.md -o spec.xlsx
+```
+
+Mermaid の描画には Chrome を使います。`npm install` のときに自動で入りますが、入らない環境では `--browser` で手元の Chrome か Edge の場所を指定してください。
+
+## できること
+
+- 正方形のマスに割り付け、段落や表の行を必要な行数だけ結合する
+- 表紙(押印欄つき)、改訂履歴、ページ番号とリンクのある目次を作る
+- 章ごとにシートを分け、見出しに番号を付ける
+- Mermaid の図と画像を貼り、「図 1」のような番号を付ける。図の説明は Mermaid の `accTitle` から取る
+- A4 に収まる倍率を計算し、図や表の行の途中で切れない位置で改ページする。ページをまたぐ表には、見出し行を付け直す
+- 表、箇条書き、番号つきリスト、チェックリスト、引用、コード、太字、打ち消し線、リンク
+
+## 原稿の書き方
+
+先頭の front matter に、文書の情報を書きます。どれも省略できます。
+
+```yaml
+---
+title: 備品貸出管理システム
+subtitle: 基本設計書
+client: 架空商事株式会社 御中
+author: サンプル開発株式会社
+version: 1.1
+date: 2026-12-30
+document_id: SMP-BD-001
+approval: [承認, 審査, 作成]
+revisions:
+  - { version: 1.0, date: 2026-12-01, author: 山田, description: 初版作成 }
+theme: mono
+---
+```
+
+章は `#` で始めます。`# 文書名` が1つだけで、その下に `## 章` が続く原稿では、`#` を文書名として扱います。好きな位置で改ページするには `<!-- pagebreak -->` と書きます。
+
+## テーマ
+
+見た目はすべてテーマで決まります。組み込みのテーマは `standard` と、白黒印刷用の `mono` です。
+
+自分のテーマは YAML で書きます。`extends` で元のテーマを選び、変えたい所だけを書きます。
+
+```yaml
+extends: standard
+text:
+  font: ＭＳ 明朝
+headings:
+  h1: { size: 16, color: 000000, fill: D9EAD3 }
+table:
+  headFill: D9EAD3
+mermaid:
+  theme: forest
+```
+
+```sh
+node dist/cli.js spec.md --theme my-theme.yaml
+```
+
+書ける項目と標準の値は [src/theme.ts](src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。
+
+### お客様指定の Excel を雛形にする
+
+テーマの `excelTemplate` に xlsx を指定すると、表紙とページ枠をその Excel から写します。
+
+![お客様の様式を雛形にした例](docs/customer.png)
+
+- **表紙:** 「表紙」という名前のシートを、列の幅、行の高さ、書式、画像ごと写します。
+- **ページ枠:** `{{body}}` と書いたセルのあるシートを使います。その行より上が、各ページの先頭に繰り返す枠になります。本文を置く幅まで、`{{body}}` のセルを横に結合してください。このシートの列は、すべて同じ幅にします。
+- **差し込み:** `{{title}}` や `{{version}}` は、front matter の値に置き換わります。`project_code` のような独自の項目も使えます。`{{sheet}}` は章の名前になります。
+
+図形、テキストボックス、グラフ、条件付き書式、入力規則は写しません。見つけたときは注意を出します。日付や数値の表示形式も写さないので、雛形には文字として入れてください。
+
+例は [examples/themes](examples/themes) にあります。
+
+## プログラムから使う
+
+変換の中心部は、ファイルやブラウザーの起動に触れません。読み込みと図の描画を関数で渡すので、サーバーやブラウザーの中からも呼べます。
+
+```ts
+import { convert } from "masugrid";
+
+const xlsx = await convert(markdown, { theme, loadFile, renderDiagrams });
+```
+
+Node.js では、ファイルの読み込みと Mermaid の描画が付いた `convertFile` を `masugrid/node` から使えます。
+
+## まだできないこと
+
+- 脚注、数式、文の途中の画像、SVG や WebP の画像、ウェブ上の画像
+- 図を Excel の図形として編集すること(画像として貼ります)
+- 同じセルの中の一部だけをリンクにすること(Excel の制限のため、URL を文字で添えます)
+
+等幅でないフォント(游ゴシック、メイリオなど)では、文字の幅を見積もりで決めるため、行数が多めになることがあります。
+
+## 開発
+
+```sh
+npm run check   # 型の検査
+npm test        # テスト。TEST_BROWSER=1 を付けると、本物のブラウザーを使うテストも動く
+```
+
+## ライセンス
+
+未定です。

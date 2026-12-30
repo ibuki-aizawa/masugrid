@@ -1,0 +1,14 @@
+# 架空のお客様の様式。表紙とページ枠は customer.xlsx から、それ以外はここから決まる
+name: 架空商事の様式
+extends: standard
+excelTemplate: customer.xlsx
+
+text:
+  font: ＭＳ 明朝
+headings:
+  h1: { color: 000000, lineColor: 006E5A }
+  h2: { color: 000000, lineColor: 006E5A }
+table:
+  headFill: D9EAD3
+mermaid:
+  theme: forest

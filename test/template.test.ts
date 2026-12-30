@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { find, run, texts } from "./helper.ts";
+
+const theme = { excelTemplate: "customer.xlsx" };
+const MD = "---\ntitle: 架空 & システム\nversion: 1.10\nproject_code: PJ-7\n---\n\n# はじめに\n\n";
+
+test("雛形の表紙を、列幅、行の高さ、結合、書式、画像ごと写し、差し込みを埋める", async () => {
+  const r = await run(`${MD}本文`, { theme });
+  const s = r.sheet("表紙");
+  assert.deepEqual(find(s, "架空 & システム").style.font?.size, 26);
+  find(s, "第 1.10 版"); find(s, "PJ-7");
+  assert.equal(find(s, "文書番号").style.fill, "D9EAD3");
+  assert.equal(s.pictures.length, 1);
+  assert.deepEqual([s.pictures[0]!.width, s.pictures[0]!.height], [180, 60]);
+  assert.ok(new Set(s.colPx).size > 1);
+  assert.equal(s.rowPx[0], 32);
+  assert.ok(s.merges.some((m) => m.row === 7 && m.col === 1 && m.rows === 3 && m.cols === 4));
+});
+test("ページ枠を印刷のたびに繰り返し、本文は {{body}} の位置から始める", async () => {
+  const r = await run(`${MD}${"段落\n\n".repeat(80)}`, { theme });
+  assert.match(r.xml("xl/workbook.xml"), /Print_Titles" localSheetId="2">'1\.はじめに'!\$1:\$4</);
+  const s = r.sheet("1.はじめに");
+  find(s, "1.はじめに"); // 枠の「章」の欄
+  assert.ok(find(s, "1. はじめに").at[0] >= 4);
+  assert.ok(!texts(s).some((c) => c.text.includes("{{")));
+  const last = s.rowPx.length - 1;
+  assert.equal(s.cells.get(`${last},0`)?.style.border?.bottom?.line, "medium");
+  assert.equal(s.cells.get(`${last},39`)?.style.border?.right?.line, "medium");
+  assert.match(s.footer!, /&P \/ &N/);
+});
+test("front matter にない差し込みは空にして、一度だけ注意を出す", async () => {
+  const r = await run("# 章\n\nx", { theme });
+  assert.deepEqual(r.warnings, ["{{project_code}} に入れる値が front matter にありません。空にしました"]);
+});
+test("使えない雛形は、理由を出して止まる", async () => {
+  await assert.rejects(run("x", { theme: { excelTemplate: "nai.xlsx" } }), /雛形を読めません/);
+  await assert.rejects(run("x", { theme: { excelTemplate: "bad.xlsx" }, files: { "bad.xlsx": "zip ではない" } }), /パスワードのない/);
+});

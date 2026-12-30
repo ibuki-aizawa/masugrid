@@ -1,0 +1,51 @@
+{
+  "name": "masugrid",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Markdown の仕様書を、Mermaid の図ごと Excel 方眼紙に変換する",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "masugrid": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "^12.2.0",
+    "fflate": "^0.8.4",
+    "github-slugger": "^2.0.0",
+    "image-size": "^2.4.0",
+    "mdast-util-to-string": "^4.0.0",
+    "puppeteer": "^25.19.0",
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mdast": "^4.0.4",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
