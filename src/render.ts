@@ -8,6 +8,7 @@ import { SpecError } from "./error.ts";
 import { Grid, type Rect } from "./grid.ts";
 import { parseSpec, type Doc } from "./parse.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
+import { readTable, type Area } from "./table.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
 import { resolveTheme, type LoadFile, type Theme } from "./theme.ts";
 import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
@@ -36,6 +37,8 @@ const ALERTS = {
   NOTE: { key: "note", label: "補足" }, TIP: { key: "tip", label: "ヒント" }, IMPORTANT: { key: "important", label: "重要" },
   WARNING: { key: "warning", label: "警告" }, CAUTION: { key: "caution", label: "注意" },
 } as const;
+
+const total = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
@@ -385,49 +388,95 @@ class Renderer {
   }
 
   table(g: Grid, n: Table, col: number, cols: number): void {
-    const [head, ...body] = n.children.map((r) => r.children.map((c) => this.runs(c.children)));
-    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined), { numbered: this.numbered.get(n) });
+    const { cells, areas, heads } = readTable(n);
+    const rows = cells.map((r) => r.map((c) => (c ? this.runs(c.children) : [])));
+    this.rows(g, rows, col, cols, n.align?.map((a) => a ?? undefined), { heads, areas, numbered: this.numbered.get(n) });
   }
 
-  rows(g: Grid, head: Piece[][], body: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { widths?: number[]; numbered?: Numbered; atLeast?: number } = {}): void {
-    const { numbered, atLeast = 0 } = options;
+  /** 表を描く。rows の先頭の heads 行が見出し。areas は結合の範囲で、省略すると結合なし */
+  rows(g: Grid, rows: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { heads?: number; areas?: Area[][]; widths?: number[]; numbered?: Numbered; atLeast?: number } = {}): void {
+    const { heads = 1, numbered, atLeast = 0 } = options;
+    const areas = options.areas ?? rows.map((r, row) => r.map((_, i) => ({ row, col: i, rows: 1, cols: 1 })));
     const look = this.theme.table;
-    const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
-    const widths = options.widths ?? this.columnWidths([head, ...body], cols);
-    const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]! - look.indent * INDENT / this.layout.cellW)));
+    const runs = rows.map((r, y) => (y < heads ? r.map((c) => c.map((p) => ({ ...p, bold: look.headBold, color: look.headColor }))) : r));
+    // 横に結合したセルの文字は、1列の幅を決める材料にしない
+    const widths = options.widths ?? this.columnWidths(runs.map((r, y) => r.map((c, x) => (areas[y]![x]!.cols > 1 ? [] : c))), cols);
+    const lefts = widths.map((_, i) => col + total(widths.slice(0, i)));
+    const span = (a: Area) => total(widths.slice(a.col, a.col + a.cols));
+    const heights = new Map<Area, number>();
+    const measure = (a: Area) => {
+      if (!heights.has(a)) heights.set(a, this.lines(plain(runs[a.row]![a.col]!), span(a) - look.indent * INDENT / this.layout.cellW));
+      return heights.get(a)!;
+    };
     const edge = { line: look.line, color: look.lineColor };
     const border: Border | undefined = look.sides ? this.box() : { top: edge, bottom: edge };
-    const draw = (row: Piece[][], rows: number, isHead: boolean, fill = isHead ? look.headFill : null) => {
-      let x = col;
-      widths.forEach((w, i) => {
-        const h = isHead && look.headAlign === "center" ? "center" : align[i] ?? "left";
-        const area = { row: g.row, col: x, rows, cols: w };
-        const { value, to } = this.linked(row[i] ?? [], isHead ? look.headColor : undefined);
-        if (to) this.references.push({ grid: g, ...area, to });
-        g.put(area, value, {
-          border, wrap: true, v: "center", h, fill: fill ?? undefined, ...(look.indent && h !== "center" ? { indent: look.indent } : {}),
-        });
-        x += w;
-      });
-      g.row += rows;
+
+    const style = (h: Style["h"], fill: string | null): Style =>
+      ({ border, wrap: true, v: "center", h, fill: fill ?? undefined, ...(look.indent && h !== "center" ? { indent: look.indent } : {}) });
+
+    /** from 行目から to 行目の前までの、各行の高さ。縦に結合したセルの文字が入りきらなければ、最後の行を高くする */
+    const sizes = (from: number, to: number): number[] => {
+      const h = Array.from({ length: to - from }, (_, i) => (from + i < heads ? look.headRows : 1));
+      const tall = new Set<Area>();
+      for (let y = from; y < to; y++) for (const a of areas[y]!) {
+        if (Math.max(a.row, from) + 1 === Math.min(a.row + a.rows, to)) h[y - from] = Math.max(h[y - from]!, measure(a));
+        else tall.add(a);
+      }
+      for (const a of [...tall].sort((p, q) => p.row + p.rows - q.row - q.rows)) {
+        const [first, last] = [Math.max(a.row, from) - from, Math.min(a.row + a.rows, to) - from];
+        h[last - 1]! += Math.max(0, measure(a) - total(h.slice(first, last)));
+      }
+      return h;
     };
-    const headRows = Math.max(look.headRows, measure(bold));
+    /** 範囲の外まで続く結合は、ここで区切り、文字をもう一度入れる */
+    const draw = (from: number, to: number, fill: string | null) => {
+      const h = sizes(from, to);
+      for (const a of new Set(areas.slice(from, to).flat())) {
+        const isHead = a.row < heads;
+        const [first, last] = [Math.max(a.row, from) - from, Math.min(a.row + a.rows, to) - from];
+        const place = { row: g.row + total(h.slice(0, first)), col: lefts[a.col]!, rows: total(h.slice(first, last)), cols: span(a) };
+        // 横に結合した列の寄せ方が違うときは、左に寄せる
+        const own = align.slice(a.col, a.col + a.cols);
+        const side = isHead && look.headAlign === "center" ? "center" : (own.every((h) => h === own[0]) && own[0]) || "left";
+        const { value, to: target } = this.linked(runs[a.row]![a.col]!, isHead ? look.headColor : undefined);
+        if (target) this.references.push({ grid: g, ...place, to: target });
+        g.put(place, value, style(side, fill));
+      }
+      g.row += total(h);
+    };
+    const drawHead = () => draw(0, heads, look.headFill);
+    const stripe = (i: number) => (i % 2 ? look.stripe : null);
+
+    // 縦の結合でつながった行のまとまり。半ページまでなら、なるべくページの境目で分けない
+    const blocks: { from: number; to: number; whole: boolean }[] = [];
+    for (let from = heads, to; from < rows.length; from = to) {
+      to = from + 1;
+      for (let y = from; y < to; y++) to = Math.max(to, ...areas[y]!.map((a) => a.row + a.rows));
+      blocks.push({ from, to, whole: to === from + 1 || total(sizes(from, to)) <= this.pageRows / 2 });
+    }
     const label = numbered && this.caption(numbered);
     const labelRows = label ? Math.min(this.lines(label, cols), 6) : 0;
-    g.need(labelRows + headRows + (body[0] ? measure(body[0]) : 0));
+    const [top] = blocks;
+    g.need(labelRows + total(sizes(0, heads)) + (top ? total(sizes(top.from, top.whole ? top.to : top.from + 1)) : 0));
     if (numbered) Object.assign(numbered, { grid: g, row: g.row });
     if (label) {
       g.put({ row: g.row, col, rows: labelRows, cols }, label, { h: "center", wrap: true });
       g.row += labelRows;
     }
-    draw(bold, headRows, true);
-    for (const [i, row] of body.entries()) {
-      const rows = measure(row);
-      // 表がページをまたぐときは、次のページの先頭にも見出し行を付ける
-      if (g.need(rows)) draw(bold, headRows, true);
-      draw(row, rows, false, i % 2 ? look.stripe : null);
+    drawHead();
+    for (const [i, { from, to, whole }] of blocks.entries()) {
+      for (let at = from, next; at < to; at = next) {
+        next = whole ? to : at + 1;
+        // 表がページをまたぐときは、次のページの先頭にも見出し行を付ける
+        if (g.need(at > from ? this.pageRows : total(sizes(at, next)))) drawHead();
+        while (next < to && g.fits(total(sizes(at, next + 1)))) next++;
+        draw(at, next, stripe(i));
+      }
     }
-    for (let i = body.length; i < atLeast && g.fits(1); i++) draw(head.map(() => []), 1, false, i % 2 ? look.stripe : null);
+    for (let i = blocks.length; i < atLeast && g.fits(1); i++) {
+      widths.forEach((w, x) => g.put({ row: g.row, col: lefts[x]!, rows: 1, cols: w }, "", style(align[x] ?? "left", stripe(i))));
+      g.row++;
+    }
   }
 
   /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す */
@@ -440,16 +489,15 @@ class Renderer {
     const cell = (i: number) => rows.map((r) => plain(r[i] ?? []));
     const natural = Array.from({ length: count }, (_, i) => units(Math.max(1, ...cell(i).flatMap((t) => t.split("\n").map((l) => textWidth(l, this.fixed))))));
     const least = Array.from({ length: count }, (_, i) => Math.min(natural[i]!, units(Math.max(2, ...cell(i).map((t) => longestUnit(t, this.fixed))))));
-    const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
     const pick = (score: (i: number) => number) => natural.reduce((best, _, i) => (score(i) > score(best) ? i : best), 0);
-    if (sum(natural) <= cols) {
+    if (total(natural) <= cols) {
       const w = [...natural];
-      w[widest ?? pick((i) => natural[i]!)]! += cols - sum(natural);
+      w[widest ?? pick((i) => natural[i]!)]! += cols - total(natural);
       return w;
     }
     const w = [...least];
-    while (sum(w) > cols) w[pick((i) => w[i]!)]!--;
-    while (sum(w) < cols) w[pick((i) => natural[i]! / w[i]!)]!++;
+    while (total(w) > cols) w[pick((i) => w[i]!)]!--;
+    while (total(w) < cols) w[pick((i) => natural[i]! / w[i]!)]!++;
     return w;
   }
 
@@ -591,7 +639,7 @@ class Renderer {
     const widest = free.findIndex((i) => columns[i]!.field === "description");
     const shared = free.length ? this.columnWidths([head, ...body].map((r) => free.map((i) => r[i]!)), rest, widest < 0 ? undefined : widest) : [];
     const widths = columns.map((c, i) => c.width ?? shared[free.indexOf(i)]!);
-    this.rows(g, head, body, this.left, this.width, columns.map((c) => c.align), { widths, atLeast });
+    this.rows(g, [head, ...body], this.left, this.width, columns.map((c) => c.align), { widths, atLeast });
     return g;
   }
 
