@@ -1,0 +1,79 @@
+# 本体のテストと、action を GitHub の実行環境で動かす確認。何も公開しない。
+name: テスト
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    name: 型の検査とテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+        env:
+          TEST_BROWSER: "1"
+
+  action:
+    name: action (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      # 使う人のリポジトリと同じように、action と仕様書を別のフォルダーに置く
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: masugrid
+          persist-credentials: false
+      - name: 仕様書を用意する
+        shell: bash
+        run: |
+          mkdir -p docs/システムA docs/システムB ng
+          cp -r masugrid/examples/spec.md masugrid/examples/images docs/システムA/
+          cp -r masugrid/examples/spec.md masugrid/examples/images docs/システムB/
+          cp masugrid/examples/images/screen.png "$RUNNER_TEMP/secret.png"
+          printf '# 章\n\n![x](<%s/secret.png>)\n' "$(node -p 'path.relative("ng", process.env.RUNNER_TEMP).split(path.sep).join("/")')" > ng/outside.md
+      - id: excel
+        uses: ./masugrid
+        with:
+          files: docs/**/*.md
+      - name: できた Excel を確かめる
+        shell: bash
+        env:
+          FILES: ${{ steps.excel.outputs.files }}
+        run: |
+          test "$FILES" = "$(printf 'masugrid-out/docs/システムA/spec.xlsx\nmasugrid-out/docs/システムB/spec.xlsx')"
+          while read -r f; do
+            # 図5つと画像1つ
+            test "$(unzip -l "$f" | grep -c 'xl/media/.*\.png')" = 6
+          done <<< "$FILES"
+      - id: outside
+        name: リポジトリの外の画像を指定すると失敗する(ここの赤い印は想定どおり)
+        continue-on-error: true
+        uses: ./masugrid
+        with:
+          files: ng/*.md
+          output: ng-out
+      - shell: bash
+        env:
+          OUTCOME: ${{ steps.outside.outcome }}
+        run: test "$OUTCOME" = failure && test ! -e ng-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: excel-${{ matrix.os }}
+          path: masugrid-out
+          if-no-files-found: error

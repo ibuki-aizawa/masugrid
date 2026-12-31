@@ -1,6 +1,6 @@
 // Node で動かすときの部品。ファイルの読み込みと、公式の mermaid-cli による図の描画。
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { convert, SpecError, type ConvertOptions, type Diagram, type DiagramSource } from "./index.ts";
 import { pngSize } from "./image.ts";
 import type { Theme } from "./theme.ts";
@@ -21,7 +21,7 @@ export async function renderDiagrams(
   }).catch((e: Error) => {
     // puppeteer の版ごとに使う Chrome が決まっているので、版も添える。付けないと、別の版が入って動かないことがある
     const version = e.message.match(/\(ver\. ([\d.]+)\)/)?.[1];
-    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""} を実行してください。\n${e.message}`);
+    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser(GitHub Actions では browser)で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""} を実行してください。\n${e.message}`);
   });
   try {
     const out: Diagram[] = [];
@@ -44,13 +44,30 @@ export async function renderDiagrams(
   }
 }
 
-export interface NodeOptions extends Omit<ConvertOptions, "loadFile" | "renderDiagrams"> { baseDir: string; browser?: BrowserOptions }
+/** path の本当の場所を返す。シンボリックリンクをたどった先が root の外なら止める */
+export async function insideRoot(root: string, path: string): Promise<string> {
+  const [base, real] = await Promise.all([realpath(root), realpath(path)]);
+  const rest = relative(base, real);
+  if (rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest)) throw new SpecError(`使ってよいフォルダーの外にあるため、使えません: ${path}`);
+  return real;
+}
 
-/** ファイルと Chrome を使って変換する。baseDir は、画像やテーマの相対パスの起点 */
-export function convertFile(markdown: string, { baseDir, browser, ...rest }: NodeOptions): Promise<Uint8Array> {
+export interface NodeOptions extends Omit<ConvertOptions, "loadFile" | "renderDiagrams"> {
+  /** 画像やテーマの相対パスの起点 */
+  baseDir: string;
+  /** 原稿やテーマから読んでよいフォルダー。この外のファイルは読まない。省略すると制限しない */
+  rootDir?: string;
+  browser?: BrowserOptions;
+}
+
+/** ファイルと Chrome を使って変換する */
+export function convertFile(markdown: string, { baseDir, rootDir, browser, ...rest }: NodeOptions): Promise<Uint8Array> {
   return convert(markdown, {
     ...rest,
-    loadFile: async (path) => new Uint8Array(await readFile(resolve(baseDir, path))),
+    loadFile: async (path) => {
+      const file = resolve(baseDir, path);
+      return new Uint8Array(await readFile(rootDir === undefined ? file : await insideRoot(rootDir, file)));
+    },
     renderDiagrams: (sources, theme) => renderDiagrams(sources, theme, browser),
   });
 }

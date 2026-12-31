@@ -1,0 +1,43 @@
+name: Masugrid
+description: Convert Markdown specs with Mermaid diagrams into Excel grid sheets (Markdown の仕様書を Excel 方眼紙に変換)
+branding:
+  icon: grid
+  color: green
+inputs:
+  files:
+    description: 変換する Markdown。リポジトリの一番上からのパスか、docs/**/*.md のような書き方。複数あるときは1行に1つ
+    required: true
+  theme:
+    description: テーマの名前(standard、mono)か、テーマの YAML のパス。原稿の theme より優先する。省略すると原稿の指定のとおり
+  output:
+    description: Excel を置くフォルダー。中のフォルダー分けは、元の Markdown と同じになる
+    default: masugrid-out
+  browser:
+    description: Mermaid の図を描く Chrome / Edge の場所。省略すると、実行環境に入っている Chrome を使う
+outputs:
+  files:
+    description: 作った Excel のパス。1行に1つ
+    value: ${{ steps.convert.outputs.files }}
+runs:
+  using: composite
+  steps:
+    - name: 準備
+      shell: bash
+      run: |
+        node -e 'const [a, b] = process.versions.node.split(".").map(Number); if (a < 22 || (a === 22 && b < 18)) { console.log(`::error::Masugrid には Node.js 22.18 以上が必要です(今は ${process.versions.node})。前の手順に actions/setup-node を足してください`); process.exit(1); }'
+        # 日本語のフォントがないと、図の文字が四角になる
+        if [ "$RUNNER_OS" = Linux ] && [ -z "$(fc-list :lang=ja family)" ]; then
+          font() { sudo apt-get install -y -qq fonts-ipafont-gothic >/dev/null; }
+          font || { sudo apt-get update -qq && font; } || { echo "::error::日本語のフォントを入れられませんでした"; exit 1; }
+        fi
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
+    - name: 変換
+      id: convert
+      shell: bash
+      env:
+        MASUGRID_FILES: ${{ inputs.files }}
+        MASUGRID_THEME: ${{ inputs.theme }}
+        MASUGRID_OUTPUT: ${{ inputs.output }}
+        MASUGRID_BROWSER: ${{ inputs.browser }}
+      run: node "$GITHUB_ACTION_PATH/action/main.ts"

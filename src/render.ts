@@ -608,12 +608,15 @@ function* figures(nodes: RootContent[]): Generator<Code | Paragraph> {
   }
 }
 
+/** 読めなかった理由。利用者に向けた説明があるときだけ添える */
+const reason = (e: unknown) => e instanceof SpecError ? `\n${e.message}` : "";
+
 async function loadImage(node: Image, load: LoadFile): Promise<Picture | string> {
   const alt = node.alt ?? "";
   if (/^[a-z][a-z0-9+.-]+:/i.test(node.url)) return `[画像: ${alt || node.url}] 外部の画像は取り込みません。ファイルに保存して相対パスで指定してください`;
   let data: Uint8Array;
   try { data = await load(decodeURIComponent(node.url)); }
-  catch { throw new SpecError(`${node.position?.start.line} 行目の画像を読めません: ${node.url}`); }
+  catch (e) { throw new SpecError(`${node.position?.start.line} 行目の画像を読めません: ${node.url}${reason(e)}`); }
   const size = imageSize(data);
   const ext = ({ png: "png", jpg: "jpeg", gif: "gif" } as const)[size.type as "png"];
   if (!ext) return `[画像: ${alt || node.url}] ${size.type} 形式には対応していません。PNG か JPEG にしてください`;
@@ -628,7 +631,7 @@ export async function convert(markdown: string, options: ConvertOptions = {}): P
   let template: Template | undefined;
   if (theme.excelTemplate) {
     let data: Uint8Array;
-    try { data = await load(theme.excelTemplate); } catch { throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}`); }
+    try { data = await load(theme.excelTemplate); } catch (e) { throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}${reason(e)}`); }
     template = readTemplate(data, warn);
   }
 
