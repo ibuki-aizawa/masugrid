@@ -10,7 +10,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(join(out, "sample"), { recursive: true });
 
 const { metafile } = await build({
-  absWorkingDir: root, entryPoints: ["web/main.ts"], outdir: out, chunkNames: "chunks/[name]-[hash]",
+  absWorkingDir: root, entryPoints: ["web/main.ts", "web/mode.ts"], outdir: out, chunkNames: "chunks/[name]-[hash]",
   bundle: true, splitting: true, format: "esm", minify: true, target: ["es2023", "safari16.4"], metafile: true, logLevel: "warning",
   legalComments: "none", // 著作権の表示は、下で licenses.txt にまとめる
 });

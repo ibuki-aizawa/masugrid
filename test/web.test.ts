@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { unzipSync } from "fflate";
 import puppeteer from "puppeteer";
 import { readTemplate } from "../src/index.ts";
 
@@ -48,10 +49,33 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   };
   const write = (text: string) => page.$eval("#source", (e, v) => { (e as HTMLTextAreaElement).value = v; }, text);
 
+  const save = async () => {
+    await rm(join(dir, "見本.xlsx"), { force: true });
+    await page.click("#download");
+    for (let i = 0; i < 50 && !(await readdir(dir)).includes("見本.xlsx"); i++) await wait(100);
+    return unzipSync(await readFile(join(dir, "見本.xlsx")));
+  };
+  const mode = () => page.$eval("html", (e) => [(e as HTMLElement).dataset.mode, getComputedStyle(document.body).backgroundColor]);
+
+  // 暗い画面でも、できる Excel は図の画像まで同じで、プレビューは白い紙のまま
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
+  assert.deepEqual(await mode(), ["dark", "rgb(12, 22, 30)"]);
   assert.equal(await convert(), "変換しました。");
-  await page.click("#download");
-  for (let i = 0; i < 50 && !(await readdir(dir)).includes("見本.xlsx"); i++) await wait(100);
+  assert.equal(await page.$eval("#stage .sheet", (e) => getComputedStyle(e).backgroundColor), "rgb(255, 255, 255)");
+  const dark = await save();
+  await page.click("#mode"); // ボタンで選んだ明るさは、開き直しても残る
+  await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
+  assert.deepEqual(await mode(), ["light", "rgb(230, 237, 242)"]);
+  await page.click("#mode"); // 端末と同じ明るさに戻すと、また端末の設定に合わせる
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light");
+  assert.deepEqual(await mode(), ["light", "rgb(230, 237, 242)"]);
+
+  assert.equal(await convert(), "変換しました。");
+  const light = await save();
+  const changed = Object.keys(dark).filter((name) => !light[name] || !Buffer.from(dark[name]!).equals(light[name]));
+  assert.deepEqual(changed.filter((name) => name !== "docProps/core.xml"), []); // 作った時刻が入るファイルだけは変わる
   const sheets = async (path: string) => readTemplate(new Uint8Array(await readFile(path)), () => {}).sheets
     .map(({ name, cells, merges, colPx, pictures }) => ({ name, cells: [...cells], merges, colPx, pictures: pictures.length }));
   assert.deepEqual(await sheets(join(dir, "見本.xlsx")), await sheets("examples/spec.xlsx"));
