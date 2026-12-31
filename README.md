@@ -131,6 +131,47 @@ masugrid spec.md --theme my-theme.yaml
 
 例は [examples/themes](https://github.com/ibuki-aizawa/masugrid/tree/main/examples/themes) にあります。
 
+## GitHub Actions で使う
+
+仕様書を更新するたびに、GitHub の上で Excel を作れます。次の内容を、仕様書のあるリポジトリの `.github/workflows/masugrid.yml` に置いてください。
+
+```yaml
+name: 仕様書を Excel にする
+on:
+  push:
+    paths: ["docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  excel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ibuki-aizawa/masugrid@v0
+        with:
+          files: docs/**/*.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: excel
+          path: masugrid-out
+```
+
+できた Excel は、リポジトリの Actions から実行結果を開き、一番下の Artifacts から取れます。
+
+| 入力 | 説明 |
+| --- | --- |
+| `files` | 変換する Markdown。複数あるときは1行に1つ書く。必須 |
+| `theme` | テーマの名前(`standard`、`mono`)か、リポジトリの中の YAML。原稿の指定より優先する |
+| `output` | Excel を置くフォルダー。省略すると `masugrid-out` |
+| `browser` | 図を描く Chrome / Edge の場所。省略すると、実行環境に入っている Chrome を使う |
+
+作った Excel のパスは、出力の `files` に1行に1つ入ります。
+
+- `ubuntu-latest`、`ubuntu-24.04`、`windows-latest`、`macos-latest` で動作を確かめています。Ubuntu では、図の文字に使う日本語のフォントを自動で入れます。
+- リポジトリの外にある画像やテーマは読みません。
+- 1つでも変換できない仕様書があると、残りを変換したうえで失敗になります。理由は実行結果に出ます。
+
 ## プログラムから使う
 
 使う側のプロジェクトに入れます。2行目は、図を描く Chrome を入れるコマンドです。図を使わないなら要りません。
