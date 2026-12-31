@@ -1,6 +1,6 @@
 {
   "name": "masugrid",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Markdown の仕様書を、Mermaid の図ごと Excel 方眼紙に変換する",
   "keywords": [
     "markdown",
