@@ -69,6 +69,7 @@ export const themeSchema = z.strictObject({
   labels: z.strictObject({
     cover: z.string().min(1), revisions: z.string().min(1), toc: z.string().min(1), body: z.string().min(1),
     figure: z.string().describe("{n} は番号、{text} は説明"),
+    table: z.string().describe("{n} は番号、{text} は題名"),
     revisionColumns: z.array(z.string()).length(4),
     version: z.string(), documentId: z.string(),
     coverInfo: z.array(z.string().min(1)).length(4).describe("center 以外の表紙に並べる、文書番号、版、日付、作成者の見出し"),
@@ -114,7 +115,7 @@ const standard: Theme = {
   },
   mermaid: { theme: "neutral", variables: {} },
   labels: {
-    cover: "表紙", revisions: "改訂履歴", toc: "目次", body: "本文", figure: "図 {n}  {text}",
+    cover: "表紙", revisions: "改訂履歴", toc: "目次", body: "本文", figure: "図 {n}  {text}", table: "表 {n}  {text}",
     revisionColumns: ["版", "日付", "担当", "改訂内容"], version: "第 {{version}} 版", documentId: "文書番号: {{document_id}}",
     coverInfo: ["文書番号", "版", "日付", "作成"],
   },

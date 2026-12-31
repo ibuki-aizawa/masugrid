@@ -5,7 +5,7 @@ import type { Blockquote, Code, Heading, Image, List, Paragraph, PhrasingContent
 import { toString } from "mdast-util-to-string";
 import { drawCover } from "./cover.ts";
 import { SpecError } from "./error.ts";
-import { Grid } from "./grid.ts";
+import { Grid, type Rect } from "./grid.ts";
 import { parseSpec, type Doc } from "./parse.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
@@ -39,7 +39,13 @@ const ALERTS = {
 
 interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
+/** 番号の付いた図か表。grid と row は、描いたときに決まる */
+interface Numbered { kind: "図" | "表"; title: string; n: number; grid?: Grid; row: number }
+/** 文字の一部。to は、図や表の番号に置き換えた参照の行き先 */
+interface Piece extends Run { to?: Numbered }
 
+/** 本文の中の [図: 題名] と [表: 題名]。題名の中の角括弧は、対になっていればよい */
+const REFERENCE = /\[(図|表)\s*[:：]\s*((?:[^[\]]|\[[^[\]]*\])+)\]/g;
 const isPageBreak = (n: RootContent) => n.type === "html" && /^<!--\s*pagebreak\s*-->$/i.test(n.value.trim());
 const plain = (runs: Run[]) => runs.map((r) => r.text).join("");
 
@@ -61,7 +67,12 @@ class Renderer {
   readonly anchors: { grid: Grid; row: number; col: number; rows: number; cols: number; slug: string }[] = [];
   readonly pictures: Map<RootContent, Picture | string>;
   readonly definitions = new Map<string, string>();
-  #figure = 0;
+  /** 番号の付いた図と表。Markdown の節から引く */
+  readonly numbered = new Map<RootContent, Numbered>();
+  /** 表の題名として使った段落。本文には出さない */
+  readonly titles = new Set<RootContent>();
+  readonly references: (Rect & { grid: Grid; to: Numbered })[] = [];
+  #warned = new Set<string>();
   #numbers: number[] = [];
   #numbered: boolean;
   #slugger = new GithubSlugger();
@@ -120,6 +131,64 @@ class Renderer {
     const top = doc.body.find((n): n is Heading => n.type === "heading" && n.depth === 1);
     this.#numbered = theme.numbering === "auto" ? !(top && /^(第?\d+|\d+[.．])/.test(toString(top))) : theme.numbering;
     for (const n of doc.body) if (n.type === "definition") this.definitions.set(n.identifier, n.url);
+    this.number(doc.body);
+  }
+
+  /** 題名のある図と表に、原稿の順で番号を付ける。参照は図や表より前にも書けるので、描く前に決めておく */
+  number(nodes: RootContent[]): void {
+    const add = (node: RootContent, kind: Numbered["kind"], title: string) => {
+      const n = [...this.numbered.values()].filter((x) => x.kind === kind).length + 1;
+      this.numbered.set(node, { kind, title, n, row: 0 });
+    };
+    nodes.forEach((n, i) => {
+      const picture = this.pictures.get(n);
+      if (picture !== undefined) { if (typeof picture !== "string" && picture.caption) add(n, "図", picture.caption); }
+      else if (n.type === "table") {
+        const before = nodes[i - 1];
+        const title = before?.type === "paragraph" && /^表\s*[:：]\s*(\S.*)$/s.exec(joinLines(toString(before, { includeHtml: false })))?.[1];
+        if (title) { add(n, "表", title.trim()); this.titles.add(before); }
+      } else if ("children" in n && n.type !== "footnoteDefinition") this.number(n.children as RootContent[]);
+    });
+  }
+
+  /** 図や表に付ける「図 1  題名」 */
+  caption({ kind, title, n }: Numbered): string {
+    const { figure, table } = this.theme.labels;
+    return (kind === "図" ? figure : table).replaceAll("{n}", String(n)).replaceAll("{text}", () => title);
+  }
+
+  /** 本文の参照に入れる「図 1」。テーマの書き方から、題名とその手前の区切りを除く */
+  shortName({ kind, title, n }: Numbered): string {
+    const label = kind === "図" ? this.theme.labels.figure : this.theme.labels.table;
+    if (!label.includes("{n}")) return `「${title}」`;
+    const [before, after = ""] = label.split("{text}", 2) as [string, string?];
+    return (before.includes("{n}") ? before.replace(/[\s:：.．、,|/–—(（[「『【-]+$/, "") : after).trim().replaceAll("{n}", String(n));
+  }
+
+  /** [図: 題名] と [表: 題名] を番号に置き換える。行き先のないものは、書かれたまま残す */
+  refer(text: string, style: Omit<Run, "text">, line = 0): Piece[] {
+    const key = (s: string) => s.normalize("NFKC").replace(/\s/g, "");
+    const warn = (m: string) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); }; // 行数を数えるときと描くときの2回通る
+    const out: Piece[] = [];
+    let at = 0;
+    for (const m of text.matchAll(REFERENCE)) {
+      const [kind, title] = [m[1]!, m[2]!.trim()];
+      const [to, twin] = [...this.numbered.values()].filter((x) => x.kind === kind && key(x.title) === key(title));
+      if (!to) { warn(`${line} 行目: 参照先の${kind}がありません: [${kind}: ${title}]。${kind === "図" ? "図の説明(Mermaid の accTitle か、画像の説明)" : "表のすぐ前に書いた「表: 題名」の題名"}と同じ文字にしてください`); continue; }
+      if (twin) warn(`${line} 行目: 「${title}」という題名の${kind}が2つ以上あるため、最初の${kind}を指しました`);
+      out.push({ ...style, text: text.slice(at, m.index) }, { ...style, text: this.shortName(to), to });
+      at = m.index + m[0].length;
+    }
+    const rest = text.slice(at);
+    if (/\[(図|表)\s*[:：][^\]]*$/.test(rest)) warn(`${line} 行目: [図: 題名] や [表: 題名] の中では、太字やコードなどの書式を使えません。文字だけで書いてください`);
+    return [...out, { ...style, text: rest }];
+  }
+
+  /** セルに入れる文字と、リンクの行き先。Excel のリンクはセルに1つなので、行き先が1つに決まるときだけ付ける */
+  linked(runs: Piece[], color = this.theme.link.color): { value: string | Run[]; to?: Numbered } {
+    const all = new Set(runs.filter((r) => r.to || r.underline).map((r) => r.to));
+    const to = all.size === 1 ? [...all][0] : undefined;
+    return { value: simplify(runs.map(({ to: own, ...r }) => (own && to ? { ...r, color, underline: true } : r))), to };
   }
 
   /** {{title}} などを文書の情報に置き換える。書かれていない項目は空にする */
@@ -171,10 +240,10 @@ class Renderer {
 
   // ---- 文字
 
-  runs(nodes: PhrasingContent[], style: Omit<Run, "text"> = {}): Run[] {
-    return nodes.flatMap((n): Run[] => {
+  runs(nodes: PhrasingContent[], style: Omit<Run, "text"> = {}): Piece[] {
+    return nodes.flatMap((n): Piece[] => {
       switch (n.type) {
-        case "text": return [{ ...style, text: joinLines(n.value) }];
+        case "text": return this.refer(joinLines(n.value), style, n.position?.start.line);
         case "strong": return this.runs(n.children, { ...style, bold: true });
         case "emphasis": return this.runs(n.children, { ...style, italic: true });
         case "delete": return this.runs(n.children, { ...style, strike: true });
@@ -182,7 +251,7 @@ class Renderer {
         case "break": return [{ ...style, text: "\n" }];
         case "link": case "linkReference": {
           const url = n.type === "link" ? n.url : this.definitions.get(n.identifier) ?? "";
-          const label = this.runs(n.children, { ...style, color: this.theme.link.color, underline: true });
+          const label = this.runs(n.children, { ...style, color: this.theme.link.color, underline: true }).map(({ to: _, ...r }) => r);
           // セルの一部だけをリンクにすることはできないので、紙でも分かるように URL を添える
           return !this.theme.link.showUrl || url.startsWith("#") || !url || plain(label) === url || `mailto:${plain(label)}` === url
             ? label : [...label, { ...style, text: `（${url}）` }];
@@ -202,17 +271,22 @@ class Renderer {
     }).filter((r) => r.text);
   }
 
-  /** 範囲に文字を置き、使った行数だけ進む */
-  text(g: Grid, col: number, cols: number, runs: Run[], style: Style = {}): void {
+  /** 範囲に文字を置き、使った行数だけ進む。置いた範囲を返す */
+  text(g: Grid, col: number, cols: number, runs: Piece[], style: Style = {}): Rect {
     const rows = this.lines(plain(runs), cols, style.font?.size);
     g.need(Math.min(rows, this.pageRows));
-    g.put({ row: g.row, col, rows, cols }, simplify(runs), { wrap: true, v: "top", ...style });
+    const area = { row: g.row, col, rows, cols };
+    const { value, to } = this.linked(runs);
+    g.put(area, value, { wrap: true, v: "top", ...style });
+    if (to) this.references.push({ grid: g, ...area, to });
     g.row += rows;
+    return area;
   }
 
   // ---- ブロック
 
-  blocks(g: Grid, nodes: RootContent[], col: number, cols: number, tight = false): void {
+  blocks(g: Grid, all: RootContent[], col: number, cols: number, tight = false): void {
+    const nodes = all.filter((n) => !this.titles.has(n));
     nodes.forEach((n, i) => {
       if (n.type === "definition") return;
       if (i > 0 && !tight && nodes[i - 1]!.type !== "heading") g.gap();
@@ -222,7 +296,7 @@ class Renderer {
 
   block(g: Grid, n: RootContent, next: RootContent | undefined, col: number, cols: number): void {
     const picture = this.pictures.get(n);
-    if (picture !== undefined) return this.figure(g, picture, col, cols);
+    if (picture !== undefined) return this.figure(g, picture, col, cols, this.numbered.get(n));
     switch (n.type) {
       case "heading": return this.heading(g, n, next, cols);
       case "paragraph": return this.paragraph(g, n, col, cols);
@@ -240,7 +314,8 @@ class Renderer {
         else if (!n.value.trim().startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
         return;
       case "footnoteDefinition":
-        return this.text(g, col, cols, [{ text: `[${n.identifier}] ${toString(n)}` }]);
+        this.text(g, col, cols, [{ text: `[${n.identifier}] ${toString(n)}` }]);
+        return;
       default: this.warn(`${n.position?.start.line} 行目: ${n.type} には対応していません`);
     }
   }
@@ -250,7 +325,7 @@ class Renderer {
     if (!n || n.type === "heading") return 3;
     const p = this.pictures.get(n);
     if (p !== undefined) return typeof p === "string" ? 2 : Math.ceil(this.fit(p, cols).height / this.layout.cellH) + 1;
-    if (n.type === "table") return 6;
+    if (n.type === "table") return this.numbered.has(n) ? 7 : 6;
     return 3;
   }
 
@@ -278,11 +353,10 @@ class Renderer {
   }
 
   paragraph(g: Grid, n: Paragraph, col: number, cols: number): void {
-    const start = g.row;
-    this.text(g, col, cols, this.runs(n.children));
+    const { row } = this.text(g, col, cols, this.runs(n.children));
     const only = n.children.length === 1 ? n.children[0]! : undefined;
     if (only?.type === "link") {
-      const area = { row: start, col, rows: 1, cols };
+      const area = { row, col, rows: 1, cols };
       if (only.url.startsWith("#")) this.anchors.push({ grid: g, ...area, slug: decodeURIComponent(only.url.slice(1)) });
       else if (/^(https?|mailto):/i.test(only.url)) g.links.push({ ...area, url: only.url });
     }
@@ -296,7 +370,7 @@ class Renderer {
     n.children.forEach((item, i) => {
       if (i > 0 && n.spread) g.gap();
       const mark = item.checked != null ? (item.checked ? "☑" : "☐") : n.ordered ? `${(n.start ?? 1) + i}.` : bullet;
-      const [first, ...rest] = item.children;
+      const [first, ...rest] = item.children.filter((x) => !this.titles.has(x));
       // 印と本文が別のページに分かれないよう、先に場所を確保する
       g.need(first?.type === "paragraph" ? Math.min(this.lines(plain(this.runs(first.children)), cols - markCols), this.pageRows) : 1);
       g.put({ row: g.row, col, rows: 1, cols: markCols }, mark, { v: "top", h: n.ordered ? "right" : "center" });
@@ -312,10 +386,10 @@ class Renderer {
 
   table(g: Grid, n: Table, col: number, cols: number): void {
     const [head, ...body] = n.children.map((r) => r.children.map((c) => this.runs(c.children)));
-    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined));
+    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined), undefined, this.numbered.get(n));
   }
 
-  rows(g: Grid, head: Run[][], body: Run[][][], col: number, cols: number, align: (Style["h"])[] = [], widest?: number): void {
+  rows(g: Grid, head: Piece[][], body: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], widest?: number, numbered?: Numbered): void {
     if (head.length > cols) throw new SpecError(`列が ${head.length} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
     const look = this.theme.table;
     const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
@@ -323,11 +397,14 @@ class Renderer {
     const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]! - look.indent * INDENT / this.layout.cellW)));
     const edge = { line: look.line, color: look.lineColor };
     const border: Border | undefined = look.sides ? this.box() : { top: edge, bottom: edge };
-    const draw = (row: Run[][], rows: number, isHead: boolean, fill = isHead ? look.headFill : null) => {
+    const draw = (row: Piece[][], rows: number, isHead: boolean, fill = isHead ? look.headFill : null) => {
       let x = col;
       widths.forEach((w, i) => {
         const h = isHead && look.headAlign === "center" ? "center" : align[i] ?? "left";
-        g.put({ row: g.row, col: x, rows, cols: w }, simplify(row[i] ?? []), {
+        const area = { row: g.row, col: x, rows, cols: w };
+        const { value, to } = this.linked(row[i] ?? [], isHead ? look.headColor : undefined);
+        if (to) this.references.push({ grid: g, ...area, to });
+        g.put(area, value, {
           border, wrap: true, v: "center", h, fill: fill ?? undefined, ...(look.indent && h !== "center" ? { indent: look.indent } : {}),
         });
         x += w;
@@ -335,7 +412,14 @@ class Renderer {
       g.row += rows;
     };
     const headRows = Math.max(look.headRows, measure(bold));
-    g.need(headRows + (body[0] ? measure(body[0]) : 0));
+    const label = numbered && this.caption(numbered);
+    const labelRows = label ? Math.min(this.lines(label, cols), 6) : 0;
+    g.need(labelRows + headRows + (body[0] ? measure(body[0]) : 0));
+    if (numbered) Object.assign(numbered, { grid: g, row: g.row });
+    if (label) {
+      g.put({ row: g.row, col, rows: labelRows, cols }, label, { h: "center", wrap: true });
+      g.row += labelRows;
+    }
     draw(bold, headRows, true);
     for (const [i, row] of body.entries()) {
       const rows = measure(row);
@@ -408,13 +492,14 @@ class Renderer {
     return { width: p.width * k, height: p.height * k };
   }
 
-  figure(g: Grid, p: Picture | string, col: number, cols: number): void {
-    if (typeof p === "string") return this.text(g, col, cols, [{ text: p, color: "C00000" }]);
+  figure(g: Grid, p: Picture | string, col: number, cols: number, numbered?: Numbered): void {
+    if (typeof p === "string") { this.text(g, col, cols, [{ text: p, color: "C00000" }]); return; }
     const { width, height } = this.fit(p, cols);
     const rows = Math.ceil(height / this.layout.cellH);
-    const label = p.caption && this.theme.labels.figure.replaceAll("{n}", String(++this.#figure)).replaceAll("{text}", () => p.caption);
+    const label = numbered && this.caption(numbered);
     const captionRows = label ? Math.min(this.lines(label, cols), 6) : 0;
     g.need(rows + captionRows);
+    if (numbered) Object.assign(numbered, { grid: g, row: g.row });
     const { cellW } = this.layout;
     const left = (cols * cellW - width) / 2;
     g.pictures.push({ row: g.row, col: col + Math.floor(left / cellW), offsetX: left % cellW, width, height, data: p.data, ext: p.ext, alt: p.alt });
@@ -545,6 +630,7 @@ class Renderer {
       if (e) grid.links.push({ ...area, location: this.location(e) });
       else this.warn(`リンク先の見出しがありません: #${slug}`);
     }
+    for (const { grid, to, ...area } of this.references) if (to.grid) grid.links.push({ ...area, location: this.location({ grid: to.grid, row: to.row }) });
 
     // ヘッダーの & は書式の記号なので重ねる。文字サイズの直後に数字が続くと混ざるため空白を挟む
     const amp = (v: string) => v.replaceAll("&", "&&");
@@ -578,7 +664,7 @@ class Renderer {
     });
   }
 
-  location(e: TocEntry): string { return `'${e.grid.name.replaceAll("'", "''")}'!${ref(e.row, this.left)}`; }
+  location(e: Pick<TocEntry, "grid" | "row">): string { return `'${e.grid.name.replaceAll("'", "''")}'!${ref(e.row, this.left)}`; }
 }
 
 /** front matter に決まった意味がある項目。書かれていなくても注意は出さない */

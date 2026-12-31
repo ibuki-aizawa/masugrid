@@ -108,6 +108,7 @@
       <tr><th scope="row">表紙と目次</th><td>押印欄つきの表紙、改訂履歴、ページ番号とリンクのある目次を作ります。</td></tr>
       <tr><th scope="row">章と見出し</th><td>章ごとにシートを分け、見出しに番号を付けます。</td></tr>
       <tr><th scope="row">図と画像</th><td>Mermaid の図と画像を貼り、「図 1」のように番号を付けます。</td></tr>
+      <tr><th scope="row">表と参照</th><td>表に「表 1」のような番号と題名を付け、本文から図や表を番号とリンクで指せます。</td></tr>
       <tr><th scope="row">印刷</th><td>横幅を用紙1枚に収め、図や表の行が途中で切れない位置で改ページします。</td></tr>
     </table>
     <h3>まだできないこと</h3>
@@ -130,7 +131,7 @@
     <h2>原稿の書き方</h2>
     <div class="pair">
       <div>
-        <p>文書名や版数は、先頭の <code>---</code> の間に書きます。<code>#</code> が章になり、章ごとにシートが分かれます。図は <code>```mermaid</code> で囲みます。</p>
+        <p>文書名や版数は、先頭の <code>---</code> の間に書きます。<code>#</code> が章になり、章ごとにシートが分かれます。図は <code>```mermaid</code> で囲みます。表のすぐ前に <code>表: 機能一覧</code> と書くと題名になり、本文に <code>[表: 機能一覧]</code> と書くと「表 1」になります。</p>
         <p>AI に書いてもらうときは、<a href="https://github.com/ibuki-aizawa/masugrid/blob/main/docs/ai-guide.md">AI に渡す案内</a>を添えて頼んでください。細かい決まりも、そこにまとめています。</p>
       </div>
 <pre class="code" tabindex="0" aria-label="原稿の例">---
