@@ -1,5 +1,10 @@
 # Masugrid
 
+[![npm の版](https://img.shields.io/npm/v/masugrid?logo=npm)](https://www.npmjs.com/package/masugrid)
+[![対応する Node.js の版](https://img.shields.io/node/v/masugrid?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![ライセンス](https://img.shields.io/npm/l/masugrid)](https://github.com/ibuki-aizawa/masugrid/blob/main/LICENSE)
+[![変換のページの公開状態](https://github.com/ibuki-aizawa/masugrid/actions/workflows/pages.yml/badge.svg?branch=main)](https://github.com/ibuki-aizawa/masugrid/actions/workflows/pages.yml)
+
 Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel 方眼紙に変換します。
 
 仕様書は Markdown のまま Git で管理し、お客様に出すときだけ Excel にする、という使い方のための道具です。
