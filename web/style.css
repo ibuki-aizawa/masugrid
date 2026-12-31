@@ -55,7 +55,7 @@ main a, .foot a { color: inherit; text-underline-offset: 3px; }
 .files button { font: inherit; color: var(--muted); background: none; border: 0; padding: 8px; text-decoration: underline; cursor: pointer; }
 
 .action { grid-area: action; display: flex; flex-wrap: wrap; align-items: center; gap: 14px var(--m); }
-.theme { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.theme { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
 .theme select { font: 15px/1.4 var(--gothic); color: inherit; background: var(--paper); border: 1px solid var(--ink); border-radius: 3px; padding: 11px 8px; max-width: 220px; }
 .seals { display: flex; list-style: none; margin: 0; padding: 0; background: var(--paper); border: 1px solid var(--ink); }
 .seals li { width: 64px; text-align: center; }

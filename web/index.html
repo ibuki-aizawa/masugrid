@@ -32,6 +32,7 @@
     <nav class="top-nav" aria-label="ページ内とリポジトリ">
       <a href="#about">できること</a>
       <a href="#write">原稿の書き方</a>
+      <a href="../masugrid-themes/">テーマ</a>
       <a href="https://github.com/ibuki-aizawa/masugrid">GitHub</a>
     </nav>
   </div>
@@ -71,6 +72,7 @@
           <option value="standard">standard（標準）</option>
           <option value="mono">mono（白黒印刷用）</option>
         </select>
+        <a href="../masugrid-themes/" target="_blank" rel="noopener">見本を見る（別のタブ）</a>
       </div>
       <button type="button" class="button primary" id="convert" disabled>Excel に変換</button>
       <ol class="seals" aria-label="変換の進み具合">
@@ -81,7 +83,7 @@
       <a class="button download" id="download" hidden>ダウンロード</a>
     </div>
 
-    <div class="panel result">
+    <div class="panel result" id="result">
       <div class="panel-head"><h2>変換した Excel</h2></div>
       <p class="message" id="message" role="status"></p>
       <ul class="notes" id="notes"></ul>
@@ -110,9 +112,10 @@
   </section>
 
   <section class="wrap band">
-    <h2>お客様指定の様式に合わせる</h2>
+    <h2>見た目を変える</h2>
     <div class="pair">
       <div>
+        <p><a href="../masugrid-themes/">テーマのギャラリー</a>に、紺の帯の Corporate Blue、白黒の Minimal、2色の Modern、承認欄と押印欄が付く Formal の見本があります。気に入ったものは、上の画面の「テーマ」でそのまま選べます。</p>
         <p>お客様から渡された Excel を雛形にすると、表紙とページ枠をそのまま写し、文書名や版数を差し込みます。色やフォントは、テーマの YAML で変えられます。</p>
         <p>上の画面で「お客様の様式」の見本を入れると、試せます。自分の雛形を使うときは、テーマの YAML と xlsx を一緒に開いてください。</p>
       </div>
@@ -165,7 +168,7 @@ node dist/cli.js examples/spec.md -o spec.xlsx</pre>
 
   <section class="wrap band">
     <h2>原稿の扱い</h2>
-    <p>原稿、画像、雛形、できた Excel は、このブラウザーのメモリーの中だけで扱います。送信も保存もしないので、ページを閉じると消えます。ほかのサイトへは送れない設定にしています。このページ自体は GitHub Pages に置いているため、ページを開いたときの IP アドレスなどは GitHub に記録されることがあります。</p>
+    <p>原稿、画像、雛形、できた Excel は、このブラウザーのメモリーの中だけで扱います。送信も保存もしないので、ページを閉じると消えます。ほかのサイトへは送れない設定にしています。「テーマ」に出るギャラリーのテーマは、同じ GitHub Pages に置いたテーマ集から読み込みます。読み込むのは、ページを開いたときの一覧と、選んだテーマの設定だけです。このページ自体は GitHub Pages に置いているため、ページを開いたときの IP アドレスや、読み込んだテーマなどは GitHub に記録されることがあります。</p>
   </section>
 </main>
 

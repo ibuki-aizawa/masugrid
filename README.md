@@ -104,6 +104,10 @@ mermaid:
 node dist/cli.js spec.md --theme my-theme.yaml
 ```
 
+表紙の組み方は `cover.layout` で選びます。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
+
+[テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
+
 書ける項目と標準の値は [src/theme.ts](src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。
 
 ### お客様指定の Excel を雛形にする

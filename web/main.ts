@@ -2,6 +2,7 @@
 import "./zod.ts"; // いちばん先に読み込む
 import { convert, SpecError, type LoadFile } from "../src/index.ts";
 import { renderDiagrams } from "./diagrams.ts";
+import { listThemes, loadTheme, PREFIX } from "./gallery.ts";
 import { drawSheet, readSheets } from "./preview.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,6 +13,9 @@ const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("
 /** 原稿から使うファイル。鍵は、フォルダーを含まない名前 */
 const files = new Map<string, Blob>();
 let outputName = "仕様書.xlsx";
+/** テーマの選択肢のうち、ギャラリーの分 */
+const galleryGroup = document.createElement("optgroup");
+galleryGroup.label = "ギャラリー";
 
 const baseName = (path: string) => path.replace(/^.*[\\/]/, "");
 const isTheme = (name: string) => /\.(ya?ml|json)$/i.test(name);
@@ -29,7 +33,7 @@ function showFiles(): void {
   }));
   const chosen = themeSelect.value;
   for (const o of [...themeSelect.options]) if (isTheme(o.value)) o.remove();
-  for (const name of files.keys()) if (isTheme(name)) themeSelect.add(new Option(name, name));
+  for (const name of files.keys()) if (isTheme(name)) themeSelect.add(new Option(name, name), galleryGroup.isConnected ? galleryGroup : null);
   themeSelect.value = chosen;
   if (themeSelect.selectedIndex < 0) themeSelect.value = "";
 }
@@ -128,9 +132,11 @@ async function run(): Promise<void> {
   const warnings: string[] = [];
   try {
     await new Promise((r) => setTimeout(r)); // 押したことが画面に出てから始める
+    const theme = themeSelect.value;
+    const fromGallery = theme.startsWith(PREFIX) ? await loadTheme(theme) : undefined;
     const xlsx = await convert(source.value, {
-      theme: themeSelect.value || undefined,
-      loadFile,
+      theme: theme || undefined,
+      loadFile: async (path) => (fromGallery && path === theme ? fromGallery : loadFile(path)),
       renderDiagrams: (sources, theme) => {
         stamp("read", "done");
         return renderDiagrams(sources, theme, (done, total) => stamp("draw", done === total ? "done" : "now", `${done}/${total}`));
@@ -195,6 +201,24 @@ panel.ondrop = (e) => {
   void addFiles(e.dataTransfer.files);
 };
 
+/** ギャラリーのテーマを選択肢に足す。読めないときは足さず、ほかの機能はそのまま使える */
+async function addGallery(): Promise<void> {
+  const wanted = new URLSearchParams(location.search).get("theme");
+  try {
+    galleryGroup.append(...(await listThemes()).map(({ id, name }) => new Option(name, PREFIX + id)));
+    themeSelect.append(galleryGroup);
+  } catch (e) { console.warn("テーマのギャラリーを読み込めません", e); }
+  if (!wanted) return;
+  await sample; // 見本を読み込むと、テーマの選択が元に戻る
+  // ギャラリーの「このテーマで試す」から来たときは、そのテーマで変換した所まで見せる
+  const value = PREFIX + wanted;
+  if (![...themeSelect.options].some((o) => o.value === value)) { say("選んだテーマをギャラリーから読み込めません。通信を確かめて開き直すか、ほかのテーマを選んでください。", true); return; }
+  themeSelect.value = value;
+  await run();
+  $("result").scrollIntoView();
+}
+
 convertButton.disabled = false;
 // 戻るボタンで開き直したときは、ブラウザーが残した原稿を消さない
-if (!source.value) void loadSample("");
+const sample = source.value ? undefined : loadSample("");
+void addGallery();

@@ -14,9 +14,16 @@ const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 
 test("Web の変換画面は、見本をコマンド版と同じマスの Excel にし、よそと通信しない", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す", timeout: 90_000 }, async (t) => {
   await promisify(execFile)(process.execPath, ["web/build.mjs"]);
+  const gallery: Record<string, string | undefined> = {
+    "index.json": JSON.stringify({ format: 1, themes: [{ id: "red", name: "赤い見出し" }, { id: "../bad", name: "通さない" }, { id: "gone", name: "消えたテーマ" }] }),
+    "themes/red/theme.yaml": "name: 赤い見出し\nheadings:\n  h1: { color: C00000, fill: FFEEEE }\n",
+  };
   const server = createServer(async (req, res) => {
-    const path = new URL(req.url!, "http://x").pathname.replace(/^\/masugrid\//, "").replace(/^$/, "index.html");
-    const data = await readFile(join("web/dist", normalize(`/${path}`))).catch(() => undefined);
+    const url = new URL(req.url!, "http://x").pathname;
+    const path = url.replace(/^\/masugrid\//, "").replace(/^$/, "index.html");
+    const data = url.startsWith("/masugrid-themes/")
+      ? gallery[url.slice("/masugrid-themes/".length)]
+      : await readFile(join("web/dist", normalize(`/${path}`))).catch(() => undefined);
     res.writeHead(data ? 200 : 404, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" }).end(data);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -28,7 +35,7 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 2 }); // コマンド版が図を描くときと同じ細かさ
   const outside: string[] = [], errors: string[] = [];
-  page.on("request", (r) => { if (!/^(data|blob):/.test(r.url()) && !(r.url().startsWith(`${origin}/masugrid/`) && r.method() === "GET")) outside.push(r.url()); });
+  page.on("request", (r) => { if (!/^(data|blob):/.test(r.url()) && !([`${origin}/masugrid/`, `${origin}/masugrid-themes/`].some((u) => r.url().startsWith(u)) && r.method() === "GET")) outside.push(r.url()); });
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (["error", "warn"].includes(m.type())) errors.push(m.text()); });
   const cdp = await browser.target().createCDPSession();
@@ -62,5 +69,28 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   assert.equal(await page.$eval("#theme", (e) => (e as HTMLSelectElement).value), "my.yaml");
   assert.equal(await convert(), "変換しました。");
 
+  // ギャラリーのテーマ
+  const options = () => page.$$eval("#theme optgroup option", (os) => os.map((o) => o.textContent));
+  assert.deepEqual(await options(), ["赤い見出し", "消えたテーマ"]);
+  await write("# 章\n\n本文\n");
+  await page.select("#theme", "gallery:red");
+  assert.equal(await convert(), "変換しました。");
+  const heading = () => page.$$eval("#stage .cell", (cells) => cells.map((c) => [(c as HTMLElement).innerText, (c as HTMLElement).style.background] as const).find(([text]) => text === "1. 章")?.[1]);
+  await page.click("#tabs button:last-child");
+  assert.equal(await heading(), "rgb(255, 238, 238)");
+  await page.goto(`${origin}/masugrid/?theme=red`);
+  await page.waitForFunction(() => document.getElementById("message")!.textContent === "変換しました。");
+  assert.equal(await page.$eval("#theme", (e) => (e as HTMLSelectElement).value), "gallery:red");
   assert.deepEqual({ outside, errors }, { outside: [], errors: [] });
+
+  // ギャラリーを読めないときは、その分だけが使えない
+  await page.select("#theme", "gallery:gone");
+  assert.match((await convert())!, /^ギャラリーのテーマを読み込めません/);
+  gallery["index.json"] = undefined;
+  await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
+  assert.deepEqual(await options(), []);
+  assert.equal(await convert(), "変換しました。");
+  await page.goto(`${origin}/masugrid/?theme=red`, { waitUntil: "networkidle0" });
+  assert.match((await page.$eval("#message", (e) => e.textContent))!, /^選んだテーマをギャラリーから読み込めません/);
+  assert.deepEqual(outside, []);
 });
