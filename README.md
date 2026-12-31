@@ -4,6 +4,8 @@ Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel �
 
 仕様書は Markdown のまま Git で管理し、お客様に出すときだけ Excel にする、という使い方のための道具です。
 
+[変換のページ](https://ibuki-aizawa.github.io/masugrid/)で、何も入れずに試せます。変換はブラウザーの中だけで行い、原稿をどこにも送信しません。
+
 > 開発中の試作です。[examples](examples) の見本2つは、Microsoft Excel での画面の表示と印刷プレビューを確かめています。ほかの原稿や雛形では、提出の前に印刷プレビューを確かめてください。設定の書き方は、これから変わることがあります。
 
 ![標準のテーマで変換した例](docs/standard.png)
