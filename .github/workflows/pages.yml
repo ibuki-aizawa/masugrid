@@ -19,6 +19,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # 前の版の部品を作り直すため
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -27,6 +29,7 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: "true"
       - run: npm run build:web
+      - run: node web/keep.mjs # 開いたままの古いページでも、図を変換できるようにする
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

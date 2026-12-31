@@ -14,9 +14,7 @@ export async function renderDiagrams(
 ): Promise<Diagram[]> {
   if (!sources.length) return [];
   onProgress(0, sources.length);
-  const { default: mermaid } = await import("mermaid").catch((e: Error) => {
-    throw new SpecError(`図を描く部品を読み込めません。通信を確かめて、もう一度変換してください。\n${e.message}`);
-  });
+  const { default: mermaid } = await import("mermaid").catch((e: Error) => { throw notLoaded(e); });
   const out: Diagram[] = [];
   for (const [i, { code, line }] of sources.entries()) {
     try {
@@ -27,6 +25,8 @@ export async function renderDiagrams(
         return draw(mermaid, code, theme, false);
       }));
     } catch (e) {
+      // 図の種類ごとの部品は、描くときに読み込む。文面は Chrome、Firefox、Safari の順
+      if (/dynamically imported module|Importing a module script failed/i.test((e as Error).message)) throw notLoaded(e as Error);
       throw new SpecError(`${line} 行目の Mermaid を図にできません: ${(e as Error).message}`);
     }
     onProgress(i + 1, sources.length);
@@ -34,6 +34,8 @@ export async function renderDiagrams(
   }
   return out;
 }
+
+const notLoaded = (e: Error) => new SpecError(`図を描く部品を読み込めません。ページが更新されたか、通信が切れています。原稿をほかの場所に写してから、ページを再読み込みしてください（再読み込みすると、原稿は消えます）。\n${e.message}`);
 
 let count = 0;
 

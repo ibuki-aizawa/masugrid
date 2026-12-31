@@ -1,5 +1,6 @@
 // GitHub Pages に置く静的なファイルを web/dist に作る。
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,16 @@ for (const [from, to] of [
   ["examples/spec.md", "sample/spec.md"], ["examples/images/screen.png", "sample/screen.png"],
   ["examples/themes/customer.yaml", "sample/customer.yaml"], ["examples/themes/customer.xlsx", "sample/customer.xlsx"],
 ]) await cp(join(root, from), join(out, to));
+
+// 更新したあとに、ブラウザーに残った古い main.js などを新しいページで使わないように、中身から決まる版を付けて読む
+let html = await readFile(join(out, "index.html"), "utf8");
+for (const name of ["mode.js", "style.css", "main.js"]) {
+  const version = createHash("sha256").update(await readFile(join(out, name))).digest("hex").slice(0, 10);
+  const linked = html.replace(`="${name}"`, `="${name}?v=${version}"`);
+  if (linked === html) throw new Error(`index.html が ${name} を読み込んでいません`);
+  html = linked;
+}
+await writeFile(join(out, "index.html"), html);
 
 // ---- まとめて配るライブラリの、著作権表示とライセンス
 
