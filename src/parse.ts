@@ -12,7 +12,9 @@ import { coerce } from "./theme.ts";
 export interface Revision { version: string; date: string; author: string; description: string }
 export interface Doc {
   title: string; subtitle: string; client: string; author: string; version: string; date: string; documentId: string;
-  revisions: Revision[]; approval: string[];
+  revisions: Revision[];
+  /** 押印欄の見出し。書かれていなければ undefined で、テーマの cover.approval に従う */
+  approval?: string[];
   /** 差し込みに使う値。front matter の文字列をすべて含む */
   fields: Record<string, string>;
   theme: unknown;
@@ -59,7 +61,7 @@ export function parseSpec(source: string): Doc {
     revisions: list(meta.revisions).filter(isMap).map((r) => ({
       version: str(r.version), date: str(r.date), author: str(r.author), description: str(r.description),
     })),
-    approval: list(meta.approval).map(str).filter(Boolean),
+    approval: meta.approval === undefined ? undefined : list(meta.approval).map(str).filter(Boolean),
     fields: { ...Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === "string")), title },
     theme: isMap(meta.theme) ? coerce(meta.theme) : meta.theme,
     body, source,

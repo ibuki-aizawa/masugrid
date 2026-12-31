@@ -3,6 +3,7 @@ import GithubSlugger from "github-slugger";
 import { imageSize } from "image-size";
 import type { Blockquote, Code, Heading, Image, List, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { toString } from "mdast-util-to-string";
+import { drawCover } from "./cover.ts";
 import { SpecError } from "./error.ts";
 import { Grid } from "./grid.ts";
 import { parseSpec, type Doc } from "./parse.ts";
@@ -28,6 +29,8 @@ export interface ConvertOptions {
 const PAPER: Record<number, readonly [number, number]> = { 1: [8.5, 11], 8: [11.69, 16.54], 9: [8.27, 11.69], 12: [10.12, 14.33], 13: [7.17, 10.12] };
 // 行の高さは、プリンターの解像度に合わせて丸められ、1% ほど高くなることがある。その分を空けておく
 const SAFE_HEIGHT = 0.95;
+/** 字下げ1つ分の幅(px)の目安 */
+const INDENT = 10;
 
 interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
@@ -256,13 +259,14 @@ class Renderer {
     }
     const h = this.theme.headings[`h${d}`];
     const cols = this.width;
-    const rows = Math.max(h.rows, this.lines(label, cols - 1, h.size));
+    const rows = Math.max(h.rows, this.lines(label, cols - 1 - h.indent * INDENT / this.layout.cellW, h.size));
     if (!g.atPageTop) g.gap(1);
     g.need(rows + this.firstRows(next, bodyCols));
     this.toc.push({ depth: d, label, grid: g, row: g.row, page: g.page, slug: this.#slugger.slug(title) });
     g.put({ row: g.row, col: this.left, rows, cols }, label, {
       font: { bold: h.bold, size: h.size, color: h.color }, fill: h.fill ?? undefined,
-      border: h.line ? { bottom: { line: h.line, color: h.lineColor } } : undefined, wrap: true, v: "center",
+      border: h.line || h.barColor ? { bottom: h.line ? { line: h.line, color: h.lineColor } : undefined, left: h.barColor ? { line: "thick", color: h.barColor } : undefined } : undefined,
+      wrap: true, v: "center", ...(h.indent ? { indent: h.indent } : {}),
     });
     g.row += rows;
     if (h.rows > 1 && next?.type !== "heading") g.gap();
@@ -311,25 +315,28 @@ class Renderer {
     const look = this.theme.table;
     const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
     const widths = this.columnWidths([head, ...body], cols, widest);
-    const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]!)));
-    const draw = (row: Run[][], rows: number, isHead: boolean) => {
+    const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]! - look.indent * INDENT / this.layout.cellW)));
+    const edge = { line: look.line, color: look.lineColor };
+    const border: Border | undefined = look.sides ? this.box() : { top: edge, bottom: edge };
+    const draw = (row: Run[][], rows: number, isHead: boolean, fill = isHead ? look.headFill : null) => {
       let x = col;
       widths.forEach((w, i) => {
+        const h = isHead && look.headAlign === "center" ? "center" : align[i] ?? "left";
         g.put({ row: g.row, col: x, rows, cols: w }, simplify(row[i] ?? []), {
-          border: this.box(), wrap: true, v: "center", h: isHead ? "center" : align[i] ?? "left", fill: isHead ? look.headFill ?? undefined : undefined,
+          border, wrap: true, v: "center", h, fill: fill ?? undefined, ...(look.indent && h !== "center" ? { indent: look.indent } : {}),
         });
         x += w;
       });
       g.row += rows;
     };
-    const headRows = measure(bold);
+    const headRows = Math.max(look.headRows, measure(bold));
     g.need(headRows + (body[0] ? measure(body[0]) : 0));
     draw(bold, headRows, true);
-    for (const row of body) {
+    for (const [i, row] of body.entries()) {
       const rows = measure(row);
       // 表がページをまたぐときは、次のページの先頭にも見出し行を付ける
       if (g.need(rows)) draw(bold, headRows, true);
-      draw(row, rows, false);
+      draw(row, rows, false, i % 2 ? look.stripe : null);
     }
   }
 
@@ -337,7 +344,8 @@ class Renderer {
   columnWidths(rows: Run[][][], cols: number, widest?: number): number[] {
     const count = rows[0]!.length;
     const em = this.theme.text.size * 96 / 72;
-    const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + 6) / this.layout.cellW));
+    const pad = 6 + this.theme.table.indent * INDENT;
+    const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + pad) / this.layout.cellW));
     const cell = (i: number) => rows.map((r) => plain(r[i] ?? []));
     const natural = Array.from({ length: count }, (_, i) => units(Math.max(1, ...cell(i).flatMap((t) => t.split("\n").map((l) => textWidth(l, this.fixed))))));
     const least = Array.from({ length: count }, (_, i) => Math.min(natural[i]!, units(Math.max(2, ...cell(i).map((t) => longestUnit(t, this.fixed))))));
@@ -444,42 +452,26 @@ class Renderer {
       g.row = t.rowPx.length;
       return g;
     }
-    // 雛形がないときは、本文と同じ方眼に、枠を付けずに置く
-    const c = layout.columns;
-    const g = new Grid(this.claim(labels.cover), { ...layout, rowPx: undefined, titleRows: 0 }, this.pageRows);
-    const at = (row: number, col: number, cols: number, value: string, style: Style) => {
-      const rows = this.lines(value, cols, style.font?.size);
-      g.put({ row, col, rows, cols }, value, { wrap: true, ...style });
-      return row + rows;
-    };
-    if (d.documentId) at(2, c - 16, 15, this.fill(labels.documentId), { h: "right" });
-    if (d.client) at(6, 2, c - 4, d.client, { font: { size: 14 } });
-    const base = Math.floor(this.pageRows * 0.3);
-    let row = at(base, 2, c - 4, d.title || "無題", { font: { size: look.titleSize, bold: true }, h: "center" });
-    if (d.subtitle) row = at(row + 1, 2, c - 4, d.subtitle, { font: { size: look.subtitleSize }, h: "center" });
-    if (look.line) {
-      const edge = { line: look.line, color: look.lineColor };
-      g.frame({ row: base - 2, col: 2, rows: 1, cols: c - 4 }, { border: { bottom: edge } });
-      g.frame({ row: row + 1, col: 2, rows: 1, cols: c - 4 }, { border: { top: edge } });
-    }
-    row = Math.max(row + 5, Math.floor(this.pageRows * 0.6));
-    for (const v of [d.version && this.fill(labels.version), d.date, d.author]) if (v) row = at(row, 2, c - 4, v, { font: { size: 12 }, h: "center" }) + 1;
-    // 押印欄
-    const w = 4;
-    const top = this.pageRows - 7;
-    d.approval.slice(0, Math.floor((c - 4) / w)).forEach((name, i, all) => {
-      const col = c - 2 - w * (all.length - i);
-      g.put({ row: top, col, rows: 1, cols: w }, name, { h: "center", border: this.box(), fill: theme.table.headFill ?? undefined });
-      g.put({ row: top + 1, col, rows: 4, cols: w }, undefined, { border: this.box() });
+    // 雛形がないときは、本文と同じ方眼に、テーマの cover.layout の形で置く。
+    // 表紙は必ず1ページに縮めて印刷するので、行の高さの丸めに備えた空きは要らない。center だけは、前からの位置を保つ
+    const rows = look.layout === "center" ? this.pageRows : Math.floor(this.pageRows / SAFE_HEIGHT);
+    const g = new Grid(this.claim(labels.cover), { ...layout, rowPx: undefined, titleRows: 0 }, rows);
+    drawCover(g, {
+      theme, columns: layout.columns, rows,
+      title: d.title || "無題", subtitle: d.subtitle, client: d.client, author: d.author, date: d.date,
+      version: d.version && this.fill(labels.version), documentId: d.documentId, documentIdLine: d.documentId && this.fill(labels.documentId),
+      approval: d.approval ?? look.approval, lines: (v, cols, size) => this.lines(v, cols, size), box: () => this.box(),
     });
-    g.row = Math.max(row, this.pageRows);
     return g;
   }
 
   title(g: Grid, text: string): void {
-    const { size, color } = this.theme.headings.h1;
+    const { h1 } = this.theme.headings;
+    const { size, color, align, line, lineColor } = this.theme.titles;
     g.row++;
-    g.put({ row: g.row, col: this.left, rows: 2, cols: this.width }, text, { font: { size, color, bold: true }, h: "center" });
+    g.put({ row: g.row, col: this.left, rows: 2, cols: this.width }, text, {
+      font: { size: size ?? h1.size, color: color ?? h1.color, bold: true }, h: align, border: line ? { bottom: { line, color: lineColor } } : undefined,
+    });
     g.row += 3;
   }
 

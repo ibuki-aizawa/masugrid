@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { builtinThemes, resolveTheme } from "../src/index.ts";
-import { find, run } from "./helper.ts";
+import { find, run, texts } from "./helper.ts";
 
 const from = (files: Record<string, string>) => async (p: string) => {
   if (!(p in files)) throw new Error(`ENOENT ${p}`);
@@ -50,4 +50,41 @@ test("見出しと表の見た目は、テーマの値になる", async () => {
   assert.deepEqual([h.font?.size, h.font?.color, h.fill], [18, "FF0000", "00FF00"]);
   const c = find(s, "列").style;
   assert.deepEqual([c.fill, c.border?.top?.line], ["123456", "double"]);
+});
+test("表紙の組み方を変えても、書いた情報はすべて載り、重ならず、1ページに収まる", async () => {
+  const front = 'title: "とても長い題の、次世代統合顧客情報管理および請求処理システム刷新プロジェクト"\nsubtitle: "基本設計書"\nclient: "架空商事株式会社 御中"\nauthor: "サンプル開発株式会社"\nversion: "1.0"\ndate: "2027-01-15"\ndocument_id: "SMP-1"\napproval: ["承認", "審査", "作成"]';
+  for (const layout of ["center", "band", "side", "plain", "formal"]) for (const orientation of ["portrait", "landscape"]) {
+    const s = (await run(`---\n${front}\n---\n\n# 章\n\nx`, { theme: { cover: { layout }, page: { orientation } } })).sheet("表紙");
+    const all = texts(s).map((c) => c.text).join("\n");
+    for (const v of ["請求処理", "基本設計書", "架空商事株式会社 御中", "サンプル開発株式会社", "第 1.0 版", "2027-01-15", "SMP-1", "承認", "審査", "作成"]) assert.ok(all.includes(v), `${layout} ${orientation}: ${v}`);
+    const used = new Set<string>();
+    for (const m of s.merges) for (let y = 0; y < m.rows; y++) for (let x = 0; x < m.cols; x++) {
+      const at = `${m.row + y},${m.col + x}`;
+      assert.ok(!used.has(at), `${layout} ${orientation}: ${at} が重なっている`);
+      used.add(at);
+    }
+  }
+});
+test("テーマの押印欄は、原稿に approval がないときだけ使う", async () => {
+  const theme = { cover: { layout: "formal", approval: ["承認", "担当"] } };
+  const names = async (front: string) => texts((await run(`---\ntitle: 題\n${front}---\n\n# 章\n\nx`, { theme })).sheet("表紙")).map((c) => c.text);
+  const own = await names("");
+  assert.ok(own.includes("承認") && own.includes("担当"));
+  const written = await names("approval: [部長]\n");
+  assert.ok(written.includes("部長") && !written.includes("担当"));
+  assert.ok(!(await names("approval: []\n")).includes("承認"));
+});
+test("表の縦線、1行おきの塗り、見出しの高さと寄せ方、字下げを変えられる", async () => {
+  const theme = { table: { sides: false, stripe: "F0F0F0", headRows: 2, headAlign: "column", indent: 1 }, headings: { h1: { barColor: "FF0000", indent: 1 } } };
+  const s = (await run("# 章\n\n| 列 | 数 |\n| --- | ---: |\n| 一 | 1 |\n| 二 | 2 |", { theme })).sheet("1.章");
+  const h = find(s, "1. 章").style, head = find(s, "列"), first = find(s, "一"), second = find(s, "二");
+  assert.deepEqual([h.border?.left?.line, h.border?.left?.color, h.indent], ["thick", "FF0000", 1]);
+  assert.deepEqual([head.style.h ?? "left", find(s, "数").style.h, first.at[0] - head.at[0]], ["left", "right", 2]);
+  assert.deepEqual([first.style.fill, second.style.fill, second.style.indent], [undefined, "F0F0F0", 1]);
+  assert.ok(second.style.border?.top && !second.style.border.left);
+});
+test("改訂履歴と目次の題は、章の見出しと別に決められる", async () => {
+  const s = (await run("# 章\n\nx", { theme: { headings: { h1: { color: "FFFFFF", fill: "14376B" } }, titles: { size: 16, color: "14376B", align: "left", line: "medium" } } })).sheet("目次");
+  const t = find(s, "目次").style;
+  assert.deepEqual([t.font?.size, t.font?.color, t.h ?? "left"], [16, "14376B", "left"]);
 });

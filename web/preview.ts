@@ -57,6 +57,7 @@ export function drawSheet(s: TemplateSheet): HTMLElement {
       const text = document.createElement("div");
       text.className = "cell-text";
       Object.assign(text.style, { fontFamily: `"${style.font?.name ?? ""}", ${FALLBACK}`, fontSize: `${size}px`, color: `#${style.font?.color ?? "000000"}` });
+      if (style.indent) text.style[style.h === "right" ? "marginRight" : "marginLeft"] = `${style.indent * 10}px`; // Excel の字下げ1つは約10px
       const flags = (t: HTMLElement, f: { bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; color?: string }) => Object.assign(t.style, {
         fontWeight: f.bold ? "700" : "", fontStyle: f.italic ? "italic" : "", color: f.color ? `#${f.color}` : "",
         textDecoration: [f.strike && "line-through", f.underline && "underline"].filter(Boolean).join(" "),

@@ -15,6 +15,8 @@ const heading = z.strictObject({
   line: line.nullable().describe("下線の種類。なしは null"),
   lineColor: color,
   rows: z.number().int().min(1).max(5).describe("見出しに使う最小の行数"),
+  barColor: color.nullable().describe("左端に引く太い縦線の色。なしは null"),
+  indent: z.number().int().min(0).max(5).describe("左端から文字までの字下げ"),
 });
 
 export const themeSchema = z.strictObject({
@@ -34,18 +36,35 @@ export const themeSchema = z.strictObject({
   numbering: z.union([z.boolean(), z.literal("auto")]).describe("見出し番号。auto は、原稿に番号が書かれていなければ付ける"),
   text: z.strictObject({ font: z.string().min(1), size: z.number().min(8).max(14), color }),
   headings: z.strictObject({ h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading }),
-  table: z.strictObject({ headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color }),
+  titles: z.strictObject({
+    size: z.number().min(6).max(40).nullable(), color: color.nullable(), align: z.enum(["left", "center"]), line: line.nullable(), lineColor: color,
+  }).describe("改訂履歴と目次の題。大きさと色の null は h1 と同じ"),
+  table: z.strictObject({
+    headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color,
+    sides: z.boolean().describe("縦の線を引く。false なら横の線だけにする"),
+    stripe: color.nullable().describe("1行おきの塗り。なしは null"),
+    headRows: z.number().int().min(1).max(3).describe("見出しの行に使う最小の行数"),
+    headAlign: z.enum(["center", "column"]).describe("見出しの寄せ方。column は、その列の中身にそろえる"),
+    indent: z.number().int().min(0).max(2).describe("左寄せのマスの字下げ"),
+  }),
   code: z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color }),
   quote: z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color }),
   link: z.strictObject({ color, showUrl: z.boolean().describe("リンクの後ろに URL を書く") }),
   list: z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") }),
-  cover: z.strictObject({ titleSize: z.number().min(10).max(60), subtitleSize: z.number().min(10).max(60), line: line.nullable(), lineColor: color }),
+  cover: z.strictObject({
+    layout: z.enum(["center", "band", "side", "plain", "formal"]).describe("組み方。中央、色の帯に題、左端に色の柱、左寄せの余白、外枠と押印欄"),
+    titleSize: z.number().min(10).max(60), subtitleSize: z.number().min(10).max(60), titleColor: color, subtitleColor: color,
+    line: line.nullable(), lineColor: color,
+    fill: color.describe("band の帯と side の柱の色"), accent: color.describe("帯や柱に添える色"),
+    approval: z.array(z.string().min(1)).max(6).describe("原稿に approval がないときの、押印欄の見出し"),
+  }),
   mermaid: z.strictObject({ theme: z.string(), variables: z.record(z.string(), z.coerce.string()) }),
   labels: z.strictObject({
     cover: z.string().min(1), revisions: z.string().min(1), toc: z.string().min(1), body: z.string().min(1),
     figure: z.string().describe("{n} は番号、{text} は説明"),
     revisionColumns: z.array(z.string()).length(4),
     version: z.string(), documentId: z.string(),
+    coverInfo: z.array(z.string().min(1)).length(4).describe("center 以外の表紙に並べる、文書番号、版、日付、作成者の見出し"),
   }),
   header: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }).describe("{{title}} などの差し込みと、ページ番号の {{page}} を使える"),
   footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
@@ -57,7 +76,7 @@ const checkedSchema = themeSchema.refine((t) => t.text.size * 1.35 <= t.page.cel
 export type Theme = z.infer<typeof themeSchema>;
 
 const h = (size: number, color: string, line: "medium" | "thin" | null, rows: number) =>
-  ({ size, bold: true, color, fill: null, line, lineColor: color, rows });
+  ({ size, bold: true, color, fill: null, line, lineColor: color, rows, barColor: null, indent: 0 });
 
 const standard: Theme = {
   name: "standard",
@@ -69,16 +88,21 @@ const standard: Theme = {
     h1: h(14, "1F4E79", "medium", 2), h2: h(12, "1F4E79", "thin", 2), h3: h(11, "000000", null, 1),
     h4: h(10.5, "000000", null, 1), h5: h(10.5, "000000", null, 1), h6: h(10.5, "000000", null, 1),
   },
-  table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040" },
+  titles: { size: null, color: null, align: "center", line: null, lineColor: "000000" },
+  table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040", sides: true, stripe: null, headRows: 1, headAlign: "center", indent: 0 },
   code: { fill: "F5F5F5", line: "thin", lineColor: "A6A6A6", inlineColor: "7F3F00" },
   quote: { fill: "F7F7F7", bar: "thick", barColor: "A6A6A6" },
   link: { color: "0563C1", showUrl: true },
   list: { bullets: ["・"] },
-  cover: { titleSize: 24, subtitleSize: 18, line: "medium", lineColor: "1F4E79" },
+  cover: {
+    layout: "center", titleSize: 24, subtitleSize: 18, titleColor: "000000", subtitleColor: "000000",
+    line: "medium", lineColor: "1F4E79", fill: "1F4E79", accent: "5B9BD5", approval: [],
+  },
   mermaid: { theme: "neutral", variables: {} },
   labels: {
     cover: "表紙", revisions: "改訂履歴", toc: "目次", body: "本文", figure: "図 {n}  {text}",
     revisionColumns: ["版", "日付", "担当", "改訂内容"], version: "第 {{version}} 版", documentId: "文書番号: {{document_id}}",
+    coverInfo: ["文書番号", "版", "日付", "作成"],
   },
   header: { left: "{{title}} {{subtitle}}", center: "", right: "{{document_id}}" },
   footer: { left: "", center: "{{page}}", right: "" },
