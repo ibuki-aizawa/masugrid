@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DAYS = 14, MAX = 10; // この日数の分を、新しいほうからこの数まで
+const DAYS = 14, MAX = 60; // この日数の分を、新しいほうからこの数まで
 const root = fileURLToPath(new URL("..", import.meta.url));
 const chunks = join(root, "web/dist/chunks");
 const run = (cwd, cmd, ...args) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1e8 }).trim();
