@@ -16,7 +16,7 @@ const { metafile } = await build({
 });
 
 for (const [from, to] of [
-  ["web/index.html", "index.html"], ["web/style.css", "style.css"], ["docs/standard.png", "standard.png"], ["docs/customer.png", "customer.png"],
+  ["web/index.html", "index.html"], ["web/style.css", "style.css"], ["web/og.png", "og.png"], ["docs/standard.png", "standard.png"], ["docs/customer.png", "customer.png"],
   ["examples/spec.md", "sample/spec.md"], ["examples/images/screen.png", "sample/screen.png"],
   ["examples/themes/customer.yaml", "sample/customer.yaml"], ["examples/themes/customer.xlsx", "sample/customer.xlsx"],
 ]) await cp(join(root, from), join(out, to));
