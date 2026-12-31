@@ -1,0 +1,93 @@
+# GitHub の Release を公開すると、そのタグの中身を npm に公開する。
+#
+# 新しい版の出し方:
+#   1. main で npm version patch(または minor)を実行し、git push --follow-tags で送る
+#   2. GitHub の Releases で、そのタグ(v0.1.2 など)を選んで Release を公開する
+#
+# npm の認証は Trusted Publisher(OIDC)なので、トークンは置かない。npm の設定にこのファイルの名前が
+# 入っているので、名前を変えるときは npm 側も変える。
+# 手動の実行(Run workflow)は試すだけで、npm には公開しない。
+name: npm に公開
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: npm-publish
+jobs:
+  build:
+    name: テストしてパッケージを作る
+    # 「Set as a pre-release」を付けた Release は公開しない
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: タグと package.json の版が同じか確かめる
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "$version" ]; then
+            echo "::error::タグ($TAG)と package.json の版($version)が違うため、公開しません"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+        env:
+          TEST_BROWSER: "1"
+      # 設定で npm の自動のビルドが止まっていても、必ず作り直したものを入れる
+      - run: npm run prepack
+      - run: mkdir "$RUNNER_TEMP/package" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
+      - name: 作ったパッケージを入れて、見本を変換してみる
+        run: |
+          npm install --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP"/package/*.tgz
+          "$RUNNER_TEMP/try/node_modules/.bin/masugrid" examples/spec.md -o "$RUNNER_TEMP/spec.xlsx" --no-sandbox
+          test -s "$RUNNER_TEMP/spec.xlsx"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+
+  # npm に公開できる権限は、依存ライブラリのコードを動かさないこのジョブだけに渡す
+  publish:
+    name: npm に公開する
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      # registry-url は付けない。付けると空のトークンの設定が作られる
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      - name: 公開する
+        if: github.event_name == 'release'
+        run: npm publish ./*.tgz
+      - name: 公開せずに試す
+        if: github.event_name != 'release'
+        shell: bash
+        run: |
+          # --force は、公開済みの版でも試せるようにするため
+          npm publish ./*.tgz --dry-run --force --loglevel verbose 2>&1 | tee publish.log
+          if grep -q 'oidc Successfully retrieved' publish.log; then
+            echo "::notice::試しは成功です。npm の Trusted Publisher の設定も合っています"
+          else
+            echo "::warning::パッケージは作れましたが、npm の Trusted Publisher の設定がまだないか、合っていません"
+          fi
