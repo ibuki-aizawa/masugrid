@@ -89,6 +89,49 @@ test("改訂履歴と目次の題は、章の見出しと別に決められる",
   assert.deepEqual([t.font?.size, t.font?.color, t.h ?? "left"], [16, "14376B", "left"]);
 });
 
+const revised = (theme: unknown, rows: string[]) => run(`---\ntitle: 甲\nrevisions:\n${rows.map((r) => `  - ${r}`).join("\n")}\n---\n\n# 章\n\nx`, { theme });
+const COLUMNS = [
+  { label: "No.", field: "no", width: 2, align: "center" }, { label: "版数", field: "version", width: 3 }, { label: "区分", field: "kind" },
+  { label: "変更\n箇所", field: "place" }, { label: "変更内容", field: "description" }, { label: "担当者", field: "author", width: 4, align: "right" },
+];
+test("改訂履歴の列は、数、順、見出し、幅、寄せ方をテーマで決められる", async () => {
+  const r = await revised({ revisions: { columns: COLUMNS } }, [
+    "{ version: 1.10, kind: 新規, place: 全体, description: 初版, author: 山田 }",
+    "{ no: 5, version: 1.20, kind: 変更, place: 2.1, description: 用語を直した, author: 佐藤 }",
+  ]);
+  const s = r.sheet("改訂履歴");
+  assert.deepEqual(texts(s).slice(1).map((c) => c.text), [
+    "No.", "版数", "区分", "変更\n箇所", "変更内容", "担当者", "1", "1.10", "新規", "全体", "初版", "山田", "5", "1.20", "変更", "2.1", "用語を直した", "佐藤",
+  ]);
+  const area = (text: string) => { const [row, col] = find(s, text).at; return s.merges.find((m) => m.row === row && m.col === col)!; };
+  assert.deepEqual([area("No."), area("版数"), area("担当者")].map((m) => m.cols), [2, 3, 4]);
+  assert.equal(area("担当者").col + 4 - area("No.").col, 38, "表は本文の幅いっぱいになる");
+  assert.equal(area("変更\n箇所").rows, 2, "見出しの改行の分だけ、行を使う");
+  assert.ok(area("変更内容").cols > area("区分").cols);
+  assert.deepEqual([find(s, "1").style.h, find(s, "山田").style.h], ["center", "right"]);
+  assert.deepEqual(r.warnings, []);
+});
+test("改訂履歴に空の行を足す。用紙の下端は越えない", async () => {
+  const look = async (rows: number) => {
+    const s = (await revised({ sheets: { toc: false }, revisions: { rows } }, ["{ version: 1, date: 2, author: 3, description: 4 }"])).sheet("改訂履歴");
+    const head = find(s, "版").at;
+    let n = 0;
+    while (s.cells.get(`${head[0] + 1 + n},${head[1]}`)?.style.border?.left) n++;
+    return n;
+  };
+  assert.deepEqual([await look(0), await look(1), await look(8)], [1, 1, 8]);
+  const most = await look(200);
+  assert.ok(most > 30 && most < 60, String(most));
+});
+test("原稿にない項目の列は注意を出し、幅に入らない列は理由を出して止まる", async () => {
+  const one = ["{ version: 1.0, description: 初版 }"];
+  const r = await revised({ revisions: { columns: COLUMNS } }, one);
+  assert.equal(r.warnings.length, 3);
+  assert.match(r.warnings[0]!, /「区分」.*kind/);
+  await assert.rejects(revised({ revisions: { columns: [{ label: "a", field: "a", width: 38 }, { label: "b", field: "b" }] } }, one), /38 マスの幅に入りません/);
+  await assert.rejects(revised({ revisions: { columns: [{ label: "a" }] } }, one), /revisions\.columns\.0\.field/);
+});
+
 const ALERTS = [["NOTE", "補足"], ["TIP", "ヒント"], ["IMPORTANT", "重要"], ["WARNING", "警告"], ["CAUTION", "注意"]] as const;
 const alerts = async (theme: unknown) => {
   const s = (await run(`# 章\n\n${ALERTS.map(([k]) => `> [!${k}]\n> ${k} の文`).join("\n\n")}\n\n> 引用の文`, { theme })).sheet("1.章");

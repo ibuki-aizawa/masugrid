@@ -9,7 +9,8 @@ import { parse as parseYaml } from "yaml";
 import { SpecError } from "./error.ts";
 import { coerce } from "./theme.ts";
 
-export interface Revision { version: string; date: string; author: string; description: string }
+/** 改訂履歴の1行。項目の名前は、テーマの revisions.columns の field と対応する */
+export type Revision = Record<string, string>;
 export interface Doc {
   title: string; subtitle: string; client: string; author: string; version: string; date: string; documentId: string;
   revisions: Revision[];
@@ -58,9 +59,7 @@ export function parseSpec(source: string): Doc {
   return {
     title, subtitle: str(meta.subtitle), client: str(meta.client), author: str(meta.author),
     version: str(meta.version), date: str(meta.date), documentId: str(meta.document_id),
-    revisions: list(meta.revisions).filter(isMap).map((r) => ({
-      version: str(r.version), date: str(r.date), author: str(r.author), description: str(r.description),
-    })),
+    revisions: list(meta.revisions).filter(isMap).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, str(v)]))),
     approval: meta.approval === undefined ? undefined : list(meta.approval).map(str).filter(Boolean),
     fields: { ...Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === "string")), title },
     theme: isMap(meta.theme) ? coerce(meta.theme) : meta.theme,

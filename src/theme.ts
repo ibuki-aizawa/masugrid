@@ -25,6 +25,13 @@ const alert = z.strictObject({
   barColor: color.nullable().describe("左の線の色。null なら引用と同じ。線の種類は quote.bar で決まる"),
 });
 
+const revisionColumn = z.strictObject({
+  label: z.string().describe("見出し"),
+  field: z.string().min(1).describe("原稿の revisions に書く項目の名前。no は、書かれていなければ上からの番号になる"),
+  width: z.number().int().min(1).max(160).nullable().default(null).describe("幅(マスの数)。null なら中身に合わせる"),
+  align: z.enum(["left", "center", "right"]).default("left"),
+});
+
 export const themeSchema = z.strictObject({
   name: z.string(),
   page: z.strictObject({
@@ -45,6 +52,10 @@ export const themeSchema = z.strictObject({
   titles: z.strictObject({
     size: z.number().min(6).max(40).nullable(), color: color.nullable(), align: z.enum(["left", "center"]), line: line.nullable(), lineColor: color,
   }).describe("改訂履歴と目次の題。大きさと色の null は h1 と同じ"),
+  revisions: z.strictObject({
+    columns: z.array(revisionColumn).min(1).nullable().describe("改訂履歴の列。null なら、版、日付、担当、改訂内容の4列で、見出しは labels.revisionColumns"),
+    rows: z.number().int().min(0).max(200).describe("行がこの数になるまで、下に空の行を足す。用紙の下端を越えては足さない"),
+  }),
   table: z.strictObject({
     headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color,
     sides: z.boolean().describe("縦の線を引く。false なら横の線だけにする"),
@@ -70,7 +81,7 @@ export const themeSchema = z.strictObject({
     cover: z.string().min(1), revisions: z.string().min(1), toc: z.string().min(1), body: z.string().min(1),
     figure: z.string().describe("{n} は番号、{text} は説明"),
     table: z.string().describe("{n} は番号、{text} は題名"),
-    revisionColumns: z.array(z.string()).length(4),
+    revisionColumns: z.array(z.string()).length(4).describe("改訂履歴の4列の見出し。列そのものを変えるときは revisions.columns を使う"),
     version: z.string(), documentId: z.string(),
     coverInfo: z.array(z.string().min(1)).length(4).describe("center 以外の表紙に並べる、文書番号、版、日付、作成者の見出し"),
   }),
@@ -97,6 +108,7 @@ const standard: Theme = {
     h4: h(10.5, "000000", null, 1), h5: h(10.5, "000000", null, 1), h6: h(10.5, "000000", null, 1),
   },
   titles: { size: null, color: null, align: "center", line: null, lineColor: "000000" },
+  revisions: { columns: null, rows: 0 },
   table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040", sides: true, stripe: null, headRows: 1, headAlign: "center", indent: 0 },
   code: { fill: "F5F5F5", line: "thin", lineColor: "A6A6A6", inlineColor: "7F3F00" },
   quote: { fill: "F7F7F7", bar: "thick", barColor: "A6A6A6" },

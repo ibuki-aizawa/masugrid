@@ -386,14 +386,14 @@ class Renderer {
 
   table(g: Grid, n: Table, col: number, cols: number): void {
     const [head, ...body] = n.children.map((r) => r.children.map((c) => this.runs(c.children)));
-    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined), undefined, this.numbered.get(n));
+    this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined), { numbered: this.numbered.get(n) });
   }
 
-  rows(g: Grid, head: Piece[][], body: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], widest?: number, numbered?: Numbered): void {
-    if (head.length > cols) throw new SpecError(`列が ${head.length} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
+  rows(g: Grid, head: Piece[][], body: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { widths?: number[]; numbered?: Numbered; atLeast?: number } = {}): void {
+    const { numbered, atLeast = 0 } = options;
     const look = this.theme.table;
     const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
-    const widths = this.columnWidths([head, ...body], cols, widest);
+    const widths = options.widths ?? this.columnWidths([head, ...body], cols);
     const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]! - look.indent * INDENT / this.layout.cellW)));
     const edge = { line: look.line, color: look.lineColor };
     const border: Border | undefined = look.sides ? this.box() : { top: edge, bottom: edge };
@@ -427,11 +427,13 @@ class Renderer {
       if (g.need(rows)) draw(bold, headRows, true);
       draw(row, rows, false, i % 2 ? look.stripe : null);
     }
+    for (let i = body.length; i < atLeast && g.fits(1); i++) draw(head.map(() => []), 1, false, i % 2 ? look.stripe : null);
   }
 
   /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す */
   columnWidths(rows: Run[][][], cols: number, widest?: number): number[] {
     const count = rows[0]!.length;
+    if (count > cols) throw new SpecError(`列が ${count} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
     const em = this.theme.text.size * 96 / 72;
     const pad = 6 + this.theme.table.indent * INDENT;
     const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + pad) / this.layout.cellW));
@@ -572,9 +574,24 @@ class Renderer {
   revisions(): Grid {
     const g = this.sheet(this.theme.labels.revisions);
     this.title(g, this.theme.labels.revisions);
+    const { columns: own, rows: atLeast } = this.theme.revisions;
+    const columns = own ?? this.theme.labels.revisionColumns.map((label, i) =>
+      ({ label, field: ["version", "date", "author", "description"][i]!, width: null, align: i < 3 ? "center" as const : "left" as const }));
+    const list = this.doc.revisions;
+    for (const c of own ?? []) {
+      if (c.field !== "no" && !list.some((r) => r[c.field])) this.warn(`改訂履歴の「${c.label.replaceAll("\n", "")}」の列は空になります。原稿の revisions に ${c.field} を書いてください`);
+    }
     const cell = (text: string): Run[] => [{ text }];
-    this.rows(g, this.theme.labels.revisionColumns.map(cell),
-      this.doc.revisions.map((r) => [r.version, r.date, r.author, r.description].map(cell)), this.left, this.width, ["center", "center", "center", "left"], 3);
+    const head = columns.map((c) => cell(c.label));
+    const body = list.map((r, i) => columns.map((c) => cell(r[c.field] || (c.field === "no" ? String(i + 1) : ""))));
+    // 幅を決めていない列で、残りの幅を分ける。余りは改訂内容の列に渡す
+    const free = columns.flatMap((c, i) => (c.width === null ? [i] : []));
+    const rest = this.width - columns.reduce((a, c) => a + (c.width ?? 0), 0);
+    if (rest < free.length) throw new SpecError(`改訂履歴の列が、${this.width} マスの幅に入りません。テーマの revisions.columns の width を小さくしてください`);
+    const widest = free.findIndex((i) => columns[i]!.field === "description");
+    const shared = free.length ? this.columnWidths([head, ...body].map((r) => free.map((i) => r[i]!)), rest, widest < 0 ? undefined : widest) : [];
+    const widths = columns.map((c, i) => c.width ?? shared[free.indexOf(i)]!);
+    this.rows(g, head, body, this.left, this.width, columns.map((c) => c.align), { widths, atLeast });
     return g;
   }
 

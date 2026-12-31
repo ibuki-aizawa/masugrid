@@ -142,6 +142,34 @@ alerts:
   caution: { color: B3261E, fill: FDF0EF, barColor: D0362C } # 注意
 ```
 
+改訂履歴の列は `revisions.columns` で変えます(0.2.0 より後の版)。お客様の様式に「区分」や「変更箇所」の列があるときに使います。書かなければ、版、日付、担当、改訂内容の4列です。
+
+```yaml
+labels:
+  revisions: 変更履歴
+revisions:
+  rows: 20 # 20行になるまで空の行を足す。用紙の下端は越えない
+  columns:
+    - { label: No., field: no, width: 2, align: center }
+    - { label: 版数, field: version, width: 3, align: center }
+    - { label: 変更日, field: date, align: center }
+    - { label: 区分, field: kind, align: center }
+    - { label: 変更箇所, field: place }
+    - { label: 変更内容, field: description }
+    - { label: 担当者, field: author }
+```
+
+- **`field`:** 原稿の `revisions` に書く項目の名前です。`kind` や `place` のような独自の名前も使えます。`no` は、原稿に書かなければ上からの番号になります。
+- **`width`:** 列の幅をマスの数で決めます。省略すると、残りの幅を中身に合わせて分けます。
+- **`align`:** `left`（標準）、`center`、`right` から選びます。
+
+この例のテーマを使う原稿では、次のように書きます。
+
+```yaml
+revisions:
+  - { version: 1.0, date: 2026-12-01, kind: 新規, place: 全体, author: 山田, description: 初版作成 }
+```
+
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 
 書ける項目と標準の値は [src/theme.ts](https://github.com/ibuki-aizawa/masugrid/blob/main/src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。

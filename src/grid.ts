@@ -64,6 +64,9 @@ export class Grid {
     return true;
   }
 
+  /** rows 行が、改ページせずにこのページに入るか */
+  fits(rows: number): boolean { return this.row - this.#pageStart + rows <= this.pageRows; }
+
   /** 段落の間の空き。ページの先頭では空けない */
   gap(rows = 1): void {
     if (!this.atPageTop) this.row += rows;
