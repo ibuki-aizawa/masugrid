@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ibuki-aizawa/masugrid@v0
+      - uses: ibuki-aizawa/masugrid@main
         with:
           files: docs/**/*.md
       - uses: actions/upload-artifact@v7
