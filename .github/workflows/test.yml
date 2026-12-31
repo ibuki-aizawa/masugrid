@@ -45,6 +45,7 @@ jobs:
           mkdir -p docs/システムA docs/システムB ng
           cp -r masugrid/examples/spec.md masugrid/examples/images docs/システムA/
           cp -r masugrid/examples/spec.md masugrid/examples/images docs/システムB/
+          printf '# 章\n\n```mermaid\nflowchart LR\n  A[漢]\n```\n\n```mermaid\nflowchart LR\n  A[字]\n```\n' > docs/font.md
           cp masugrid/examples/images/screen.png "$RUNNER_TEMP/secret.png"
           printf '# 章\n\n![x](<%s/secret.png>)\n' "$(node -p 'path.relative("ng", process.env.RUNNER_TEMP).split(path.sep).join("/")')" > ng/outside.md
       - id: excel
@@ -55,12 +56,7 @@ jobs:
         shell: bash
         env:
           FILES: ${{ steps.excel.outputs.files }}
-        run: |
-          test "$FILES" = "$(printf 'masugrid-out/docs/システムA/spec.xlsx\nmasugrid-out/docs/システムB/spec.xlsx')"
-          while read -r f; do
-            # 図5つと画像1つ
-            test "$(unzip -l "$f" | grep -c 'xl/media/.*\.png')" = 6
-          done <<< "$FILES"
+        run: node masugrid/test/action-output.ts
       - id: outside
         name: リポジトリの外の画像を指定すると失敗する(ここの赤い印は想定どおり)
         continue-on-error: true
