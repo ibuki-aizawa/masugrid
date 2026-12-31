@@ -104,6 +104,47 @@ test("結合したセルどうしは重ならない", async () => {
     }
   }
 });
+/** シートごとの、改ページの位置、行数、印刷の設定 */
+function printing(r: Awaited<ReturnType<typeof run>>) {
+  return r.sheets.map((s, i) => {
+    const xml = r.xml(`xl/worksheets/sheet${i + 1}.xml`);
+    return { name: s.name, xml, rows: s.rowPx.length, breaks: [...xml.matchAll(/<brk id="(\d+)"/g)].map((m) => Number(m[1])) };
+  });
+}
+test("印刷は横1ページに合わせる。縦のページ数は、改ページのあるシートでは指定しない", async () => {
+  // 縦にページ数を指定すると、Excel は手動の改ページを無視する。倍率を直接指定すると、最後の列が次のページに送られることがある
+  const sheets = printing(await run(`${META}# 長い章\n\n${"段落\n\n".repeat(80)}# 短い章\n\nx`));
+  for (const s of sheets) {
+    assert.match(s.xml, /<pageSetUpPr fitToPage="1"\/>/, s.name);
+    assert.match(s.xml, new RegExp(`fitToWidth="1" fitToHeight="${s.breaks.length ? 0 : 1}"`), s.name);
+    assert.doesNotMatch(s.xml, / scale="/, s.name);
+  }
+  assert.ok(sheets.some((s) => s.breaks.length) && sheets.some((s) => !s.breaks.length));
+});
+test("どのページも、列が広がらないときの A4 の高さに収まる", async () => {
+  const long = "とても長い図の説明。".repeat(12);
+  const r = await run(`${META}# 章\n\n${"段落\n\n".repeat(70)}${`![${long}](a.png)\n\n段落\n\n`.repeat(12)}`, { files: { "a.png": PNG } });
+  for (const s of printing(r)) {
+    const px = r.sheet(s.name).rowPx;
+    // 余白は標準のテーマの値。幅いっぱいに縮めたときの倍率で、紙に入る高さを出す
+    const [, left, right, top, bottom] = s.xml.match(/<pageMargins left="([\d.]+)" right="([\d.]+)" top="([\d.]+)" bottom="([\d.]+)"/)!.map(Number) as [number, number, number, number, number];
+    const width = r.sheet(s.name).colPx.reduce((a, b) => a + b, 0);
+    const limit = (11.69 - top - bottom) * 96 / Math.min(1, (8.27 - left - right) * 96 / width);
+    const edges = [0, ...s.breaks, px.length];
+    edges.slice(1).forEach((end, i) => {
+      const height = px.slice(edges[i], end).reduce((a, b) => a + b, 0);
+      assert.ok(height > 0 && height <= limit, `${s.name} ${i + 1} ページ目: ${height} / ${limit}`);
+    });
+  }
+});
+test("章の最初と最後の改ページで、白紙のページを作らない", async () => {
+  const r = await run("<!-- pagebreak -->\n\n# 一\n\nあ\n\n<!-- pagebreak -->\n\nい\n\n<!-- pagebreak -->\n\n# 二\n\nう\n\n<!-- pagebreak -->\n\n<!-- pagebreak -->");
+  assert.deepEqual(r.names, ["表紙", "目次", "1.一", "2.二"]);
+  const [, , one, two] = printing(r);
+  assert.equal(one!.breaks.length, 1);
+  assert.ok(one!.breaks[0]! < one!.rows);
+  assert.deepEqual(two!.breaks, []);
+});
 test("列が多すぎる表は、直し方を添えて止まる", async () => {
   const row = (v: string) => `|${` ${v} |`.repeat(45)}`;
   await assert.rejects(run(`# 表\n\n${row("a")}\n${row("-")}\n${row("b")}`), /landscape/);

@@ -38,6 +38,13 @@ export class Grid {
     this.#pageStart = this.row;
   }
 
+  /** 最後の改ページのあとに何も書かれていなければ取り消す。白紙のページを作らないため */
+  trim(): void {
+    if (!this.breaks.length || !this.atPageTop) return;
+    this.breaks.pop();
+    this.#pageStart = this.breaks.at(-1) ?? this.layout.titleRows;
+  }
+
   fillPage(): void {
     if (this.fullPages) this.row = Math.max(this.row, this.#pageStart + this.pageRows);
   }

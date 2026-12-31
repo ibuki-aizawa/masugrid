@@ -31,7 +31,6 @@ export interface Layout {
   colPx?: number[]; rowPx?: number[]; // そろっていない列と行だけ、個別に指定する
   titleRows: number; // 印刷のときに毎ページの先頭に繰り返す行の数
   gridlines: boolean; orientation: "portrait" | "landscape"; paper: number;
-  scale: number | "fit"; // fit は1ページに収める
   margins: { left: number; right: number; top: number; bottom: number }; // インチ
 }
 export interface BookOptions { font: Font; title: string; author: string }
@@ -182,9 +181,11 @@ export function writeXlsx(sheets: SheetData[], book: BookOptions): Uint8Array {
     const chars = (px: number) => Math.round((px / 7) * 256) / 256;
     const width = chars(o.cellW);
     const m = o.margins;
+    // 横は必ず1ページに収める。縦は、1ページのシートなら1、改ページのあるシートなら 0(自動)にする。
+    // 縦にページ数を指定すると、Excel は手動の改ページを無視する
     // 要素の順番はスキーマで決まっている
     put(`xl/worksheets/sheet${n}.xml`, `${HEAD}<worksheet xmlns="${NS}" xmlns:r="${RNS}">` +
-      (o.scale === "fit" ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : "") +
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
       `<dimension ref="A1:${ref(Math.max(0, s.rowCount - 1), o.columns - 1)}"/>` +
       `<sheetViews><sheetView${o.gridlines ? "" : ' showGridLines="0"'}${si === 0 ? ' tabSelected="1"' : ""} workbookViewId="0"/></sheetViews>` +
       `<sheetFormatPr defaultColWidth="${width}" defaultRowHeight="${o.cellH * 0.75}" customHeight="1"/>` +
@@ -196,7 +197,7 @@ export function writeXlsx(sheets: SheetData[], book: BookOptions): Uint8Array {
       (links ? `<hyperlinks>${links}</hyperlinks>` : "") +
       '<printOptions horizontalCentered="1"/>' +
       `<pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="0.3" footer="0.3"/>` +
-      `<pageSetup paperSize="${o.paper}"${o.scale === "fit" ? "" : ` scale="${o.scale}"`} firstPageNumber="${s.firstPage}" orientation="${o.orientation}" useFirstPageNumber="1"/>` +
+      `<pageSetup paperSize="${o.paper}" firstPageNumber="${s.firstPage}" fitToWidth="1" fitToHeight="${s.breaks.length ? 0 : 1}" orientation="${o.orientation}" useFirstPageNumber="1"/>` +
       (s.header || s.footer ? `<headerFooter>${s.header ? `<oddHeader>${esc(s.header)}</oddHeader>` : ""}${s.footer ? `<oddFooter>${esc(s.footer)}</oddFooter>` : ""}</headerFooter>` : "") +
       (s.breaks.length ? `<rowBreaks count="${s.breaks.length}" manualBreakCount="${s.breaks.length}">${s.breaks.map((b) => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : "") +
       `${drawing}</worksheet>`);

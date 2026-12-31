@@ -29,6 +29,17 @@ test("ページ枠を印刷のたびに繰り返し、本文は {{body}} の位�
   assert.equal(s.cells.get(`${last},39`)?.style.border?.right?.line, "medium");
   assert.match(s.footer!, /&P \/ &N/);
 });
+test("ページ枠のあるシートも横1ページに合わせ、最後の改ページで枠だけのページを作らない", async () => {
+  const setup = async (md: string) => {
+    const r = await run(MD + md, { theme });
+    const xml = r.xml("xl/worksheets/sheet3.xml");
+    return { rows: r.sheet("1.はじめに").rowPx.length, breaks: (xml.match(/<brk /g) ?? []).length, fit: xml.match(/fitToWidth="\d" fitToHeight="\d"/)![0] };
+  };
+  const plain = await setup("本文");
+  assert.deepEqual(plain, { rows: plain.rows, breaks: 0, fit: 'fitToWidth="1" fitToHeight="1"' });
+  assert.deepEqual(await setup("本文\n\n<!-- pagebreak -->"), plain);
+  assert.equal((await setup("段落\n\n".repeat(80))).fit, 'fitToWidth="1" fitToHeight="0"');
+});
 test("front matter にない差し込みは空にして、一度だけ注意を出す", async () => {
   const r = await run("# 章\n\nx", { theme });
   assert.deepEqual(r.warnings, ["{{project_code}} に入れる値が front matter にありません。空にしました"]);

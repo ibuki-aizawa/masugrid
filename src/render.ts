@@ -26,13 +26,13 @@ export interface ConvertOptions {
 
 // 用紙の大きさ(インチ、縦置き)。番号は Excel の paperSize
 const PAPER: Record<number, readonly [number, number]> = { 1: [8.5, 11], 8: [11.69, 16.54], 9: [8.27, 11.69], 12: [10.12, 14.33], 13: [7.17, 10.12] };
-// 列の幅は、プリンターや表示環境で数 % 変わる。はみ出すと1列だけ次のページに送られるので、その分を空けておく
-const SAFE_WIDTH = 0.95;
-const SAFE_HEIGHT = 0.98;
+// 行の高さは、プリンターの解像度に合わせて丸められ、1% ほど高くなることがある。その分を空けておく
+const SAFE_HEIGHT = 0.95;
 
 interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
 
+const isPageBreak = (n: RootContent) => n.type === "html" && /^<!--\s*pagebreak\s*-->$/i.test(n.value.trim());
 const plain = (runs: Run[]) => runs.map((r) => r.text).join("");
 
 class Renderer {
@@ -69,7 +69,7 @@ class Renderer {
     this.fixed = isFixedPitch(theme.text.font);
     const { page } = theme;
     const cols = page.columns ?? (page.orientation === "landscape" ? 60 : 40);
-    let layout: Omit<Layout, "scale"> = {
+    let layout: Layout = {
       columns: cols, cellW: page.cell, cellH: page.cell, titleRows: 0,
       gridlines: page.gridlines, orientation: page.orientation, paper: 9, margins: page.margins,
     };
@@ -96,15 +96,17 @@ class Renderer {
         };
       }
     }
-    // 「横1ページに合わせる」設定にすると Excel は手動の改ページを無視するので、倍率を計算して指定する
+    // 倍率は Excel に決めさせる(横1ページに合わせる)。印刷のときの列の幅は、プリンターの解像度で数え直した文字の幅で
+    // 決まり、画面より数 % 広くなるので、こちらで計算した倍率では最後の列が次のページに送られることがある。
+    // ここでは、列が広がらないとき(倍率がいちばん大きく、入る行がいちばん少ないとき)の倍率から行数を決める
     const [short, long] = PAPER[layout.paper]!;
     const [pw, ph] = layout.orientation === "landscape" ? [long, short] : [short, long];
     const m = layout.margins;
-    const scale = Math.min(100, Math.floor(((pw - m.left - m.right) * 96 / (layout.columns * layout.cellW)) * 100 * SAFE_WIDTH));
-    if (scale < 10) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
-    this.layout = { ...layout, scale };
+    const scale = Math.min(1, ((pw - m.left - m.right) * 96) / (layout.columns * layout.cellW));
+    if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
+    this.layout = layout;
     const titlePx = (layout.rowPx ?? []).reduce((a, b) => a + b, 0);
-    this.pageRows = Math.floor(((ph - m.top - m.bottom) * 96 / (scale / 100) * SAFE_HEIGHT - titlePx) / layout.cellH);
+    this.pageRows = Math.floor(((ph - m.top - m.bottom) * 96 / scale * SAFE_HEIGHT - titlePx) / layout.cellH);
     if (this.pageRows < 20) throw new SpecError(`1ページに本文が ${this.pageRows} 行しか入りません。余白か、雛形の {{body}} より上の行を減らしてください`);
 
     const top = doc.body.find((n): n is Heading => n.type === "heading" && n.depth === 1);
@@ -226,7 +228,7 @@ class Renderer {
         g.row++;
         return;
       case "html":
-        if (/^<!--\s*pagebreak\s*-->$/i.test(n.value.trim())) g.pageBreak();
+        if (isPageBreak(n)) g.pageBreak();
         else if (!n.value.trim().startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
         return;
       case "footnoteDefinition":
@@ -393,16 +395,16 @@ class Renderer {
     if (typeof p === "string") return this.text(g, col, cols, [{ text: p, color: "C00000" }]);
     const { width, height } = this.fit(p, cols);
     const rows = Math.ceil(height / this.layout.cellH);
-    g.need(rows + (p.caption ? 1 : 0));
+    const label = p.caption && this.theme.labels.figure.replaceAll("{n}", String(++this.#figure)).replaceAll("{text}", () => p.caption);
+    const captionRows = label ? Math.min(this.lines(label, cols), 6) : 0;
+    g.need(rows + captionRows);
     const { cellW } = this.layout;
     const left = (cols * cellW - width) / 2;
     g.pictures.push({ row: g.row, col: col + Math.floor(left / cellW), offsetX: left % cellW, width, height, data: p.data, ext: p.ext, alt: p.alt });
     g.row += rows;
-    if (p.caption) {
-      const label = this.theme.labels.figure.replaceAll("{n}", String(++this.#figure)).replaceAll("{text}", () => p.caption);
-      const n = this.lines(label, cols);
-      g.put({ row: g.row, col, rows: n, cols }, label, { h: "center", wrap: true });
-      g.row += n;
+    if (label) {
+      g.put({ row: g.row, col, rows: captionRows, cols }, label, { h: "center", wrap: true });
+      g.row += captionRows;
     }
   }
 
@@ -412,7 +414,9 @@ class Renderer {
     const split = this.theme.sheets.splitByChapter;
     const chapters: RootContent[][] = [];
     for (const n of this.doc.body) {
-      if (!chapters.length || (split && n.type === "heading" && n.depth === 1 && chapters.at(-1)!.some((x) => x.type !== "definition"))) chapters.push([]);
+      const started = chapters.at(-1)?.some((x) => x.type !== "definition") ?? false;
+      if (!started && isPageBreak(n)) continue; // 章は新しいページから始まるので、先頭の改ページは白紙になるだけ
+      if (!chapters.length || (split && n.type === "heading" && n.depth === 1 && started)) chapters.push([]);
       chapters.at(-1)!.push(n);
     }
     chapters.forEach((nodes, i) => {
@@ -422,6 +426,7 @@ class Renderer {
       const g = this.sheet(own ? `${chapter}${toString(h)}` : this.theme.labels.body);
       g.row++;
       this.blocks(g, nodes, this.left + 1, this.width - 1);
+      g.trim();
       this.grids.push(g);
     });
   }
@@ -433,7 +438,7 @@ class Renderer {
     if (t) {
       const g = new Grid(this.claim(labels.cover), {
         columns: t.colPx.length, cellW: layout.cellW, cellH: layout.cellH, colPx: t.colPx, rowPx: t.rowPx, titleRows: 0,
-        gridlines: t.gridlines, orientation: t.orientation, paper: PAPER[t.paper] ? t.paper : 9, scale: "fit", margins: t.margins ?? theme.page.margins,
+        gridlines: t.gridlines, orientation: t.orientation, paper: PAPER[t.paper] ? t.paper : 9, margins: t.margins ?? theme.page.margins,
       }, t.rowPx.length);
       stamp(g, t, t.rowPx.length, (v) => this.fill(v, { sheet: labels.cover }));
       g.row = t.rowPx.length;
