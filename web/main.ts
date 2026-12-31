@@ -1,7 +1,9 @@
 // 変換画面。原稿とファイルはこのページのメモリーにだけ置き、どこにも送らない。
 import "./zod.ts"; // いちばん先に読み込む
 import { convert, SpecError, type LoadFile } from "../src/index.ts";
+import { parseSpec } from "../src/parse.ts";
 import { renderDiagrams } from "./diagrams.ts";
+import { xlsxName } from "./filename.ts";
 import { listThemes, loadTheme, PREFIX } from "./gallery.ts";
 import { drawSheet, readSheets } from "./preview.ts";
 
@@ -12,6 +14,7 @@ const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("
 
 /** 原稿から使うファイル。鍵は、フォルダーを含まない名前 */
 const files = new Map<string, Blob>();
+/** 原稿に文書名がないときの、できた Excel の名前 */
 let outputName = "仕様書.xlsx";
 /** テーマの選択肢のうち、ギャラリーの分 */
 const galleryGroup = document.createElement("optgroup");
@@ -132,9 +135,10 @@ async function run(): Promise<void> {
   const warnings: string[] = [];
   try {
     await new Promise((r) => setTimeout(r)); // 押したことが画面に出てから始める
-    const theme = themeSelect.value;
+    const text = source.value, theme = themeSelect.value;
+    const name = xlsxName(parseSpec(text).title) ?? outputName;
     const fromGallery = theme.startsWith(PREFIX) ? await loadTheme(theme) : undefined;
-    const xlsx = await convert(source.value, {
+    const xlsx = await convert(text, {
       theme: theme || undefined,
       loadFile: async (path) => (fromGallery && path === theme ? fromGallery : loadFile(path)),
       renderDiagrams: (sources, theme) => {
@@ -146,8 +150,8 @@ async function run(): Promise<void> {
     for (const step of ["read", "draw", "build"] as const) stamp(step, "done");
     if (download.href) URL.revokeObjectURL(download.href);
     download.href = URL.createObjectURL(new Blob([xlsx as Uint8Array<ArrayBuffer>], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    download.download = outputName;
-    download.textContent = `${outputName} をダウンロード`;
+    download.download = name;
+    download.textContent = `${name} をダウンロード`;
     download.hidden = false;
     showSheets(xlsx);
     say(warnings.length ? `変換しました。注意が ${warnings.length} 件あります。` : "変換しました。");

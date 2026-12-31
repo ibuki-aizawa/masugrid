@@ -3,15 +3,27 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
+import { basename, extname, join, normalize } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { unzipSync } from "fflate";
 import puppeteer from "puppeteer";
 import { readTemplate } from "../src/index.ts";
+import { xlsxName } from "../web/filename.ts";
 
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+
+test("文書名から、保存できるファイル名を作る", () => {
+  assert.equal(xlsxName("備品貸出管理システム v1.0"), "備品貸出管理システム v1.0.xlsx");
+  assert.equal(xlsxName('入出力 A/B: "x" <y>|z*?\\'), "入出力 A_B_ _x_ _y__z___.xlsx");
+  assert.equal(xlsxName(" 基本\n設計書\t\u0007 "), "基本 設計書.xlsx");
+  assert.equal(xlsxName("../設計書..."), "_._設計書.xlsx");
+  assert.equal(xlsxName("設計書\u202excod"), "設計書xcod.xlsx");
+  assert.equal(xlsxName("長".repeat(300)), `${"長".repeat(60)}.xlsx`);
+  assert.equal(xlsxName(`${"a".repeat(178)}😀`), `${"a".repeat(178)}.xlsx`); // 文字の途中で切らない
+  for (const title of ["", " \n ", "\u202e"]) assert.equal(xlsxName(title), undefined);
+});
 
 test("Web の変換画面は、見本をコマンド版と同じマスの Excel にし、よそと通信しない", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す", timeout: 90_000 }, async (t) => {
   await promisify(execFile)(process.execPath, ["web/build.mjs"]);
@@ -49,12 +61,15 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   };
   const write = (text: string) => page.$eval("#source", (e, v) => { (e as HTMLTextAreaElement).value = v; }, text);
 
+  const output = join(dir, "備品貸出管理システム.xlsx"); // 見本の title
   const save = async () => {
-    await rm(join(dir, "見本.xlsx"), { force: true });
+    await rm(output, { force: true });
     await page.click("#download");
-    for (let i = 0; i < 50 && !(await readdir(dir)).includes("見本.xlsx"); i++) await wait(100);
-    return unzipSync(await readFile(join(dir, "見本.xlsx")));
+    for (let i = 0; i < 50 && !(await readdir(dir)).includes(basename(output)); i++) await wait(100);
+    return unzipSync(await readFile(output));
   };
+  /** ボタンの文字と、保存する名前 */
+  const names = () => page.$eval("#download", (e) => [e.textContent, (e as HTMLAnchorElement).download]);
   const mode = () => page.$eval("html", (e) => [(e as HTMLElement).dataset.mode, getComputedStyle(document.body).backgroundColor]);
 
   // 暗い画面でも、できる Excel は図の画像まで同じで、プレビューは白い紙のまま
@@ -73,15 +88,29 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   assert.deepEqual(await mode(), ["light", "rgb(230, 237, 242)"]);
 
   assert.equal(await convert(), "変換しました。");
+  assert.deepEqual(await names(), ["備品貸出管理システム.xlsx をダウンロード", "備品貸出管理システム.xlsx"]);
   const light = await save();
   const changed = Object.keys(dark).filter((name) => !light[name] || !Buffer.from(dark[name]!).equals(light[name]));
   assert.deepEqual(changed.filter((name) => name !== "docProps/core.xml"), []); // 作った時刻が入るファイルだけは変わる
   const sheets = async (path: string) => readTemplate(new Uint8Array(await readFile(path)), () => {}).sheets
     .map(({ name, cells, merges, colPx, pictures }) => ({ name, cells: [...cells], merges, colPx, pictures: pictures.length }));
-  assert.deepEqual(await sheets(join(dir, "見本.xlsx")), await sheets("examples/spec.xlsx"));
+  assert.deepEqual(await sheets(output), await sheets("examples/spec.xlsx"));
 
   await write("# 章\n\n```mermaid\nflowchart LR\n A --> \n```\n");
   assert.match((await convert())!, /^3 行目の Mermaid を図にできません/);
+
+  // 「# 文書名」の書き方でも文書名を使い、文書名がなければ原稿の出どころの名前にする
+  await write("# 画面/帳票 設計書\n\n## 章\n\n本文\n");
+  assert.equal(await convert(), "変換しました。");
+  assert.deepEqual(await names(), ["画面_帳票 設計書.xlsx をダウンロード", "画面_帳票 設計書.xlsx"]);
+  await write("# 章\n\n本文\n");
+  assert.equal(await convert(), "変換しました。");
+  assert.deepEqual(await names(), ["見本.xlsx をダウンロード", "見本.xlsx"]);
+  await writeFile(join(dir, "受入試験.md"), "# 章\n\n本文\n");
+  await (await page.$("input#picker"))!.uploadFile(join(dir, "受入試験.md"));
+  await page.waitForFunction(() => !(document.getElementById("picker") as HTMLInputElement).value);
+  assert.equal(await convert(), "変換しました。");
+  assert.deepEqual(await names(), ["受入試験.xlsx をダウンロード", "受入試験.xlsx"]);
 
   // 足りない画像は、選び足すと変換できる
   await write("# 章\n\n![画面](img/a.png)\n");
