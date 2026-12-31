@@ -4,21 +4,25 @@ Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel �
 
 仕様書は Markdown のまま Git で管理し、お客様に出すときだけ Excel にする、という使い方のための道具です。
 
-> 開発中の試作です。画面の表示は Microsoft Excel で確認しました。**Excel での印刷は、確認の途中です。**
+> 開発中の試作です。[examples](examples) の見本2つは、Microsoft Excel での画面の表示と印刷プレビューを確かめています。ほかの原稿や雛形では、提出の前に印刷プレビューを確かめてください。設定の書き方は、これから変わることがあります。
 
 ![標準のテーマで変換した例](docs/standard.png)
 
 ## 使い方
 
-Node.js 22.18 以上が必要です。
+Git と Node.js 22.18 以上が必要です。npm にはまだ公開していないので、このリポジトリから使います。
 
 ```sh
+git clone https://github.com/ibuki-aizawa/masugrid.git
+cd masugrid
 npm install
 npm run build
 node dist/cli.js examples/spec.md -o spec.xlsx
 ```
 
-Mermaid の描画には Chrome を使います。`npm install` のときに自動で入りますが、入らない環境では `--browser` で手元の Chrome か Edge の場所を指定してください。
+できあがりの例は [examples/spec.xlsx](examples/spec.xlsx) にあります。自分の仕様書を変換するときは、`examples/spec.md` をそのファイルの場所に替えてください。`-o` を省くと、原稿と同じ場所に同じ名前の `.xlsx` を作ります。
+
+Mermaid の描画には Chrome を使います。`npm install` のときに自動で入ります。入らない環境では、`--browser` で手元の Chrome か Edge の場所を指定してください。コンテナの中で root として動かすときは、`--no-sandbox` を付けてください。図のない原稿なら、Chrome は要りません。
 
 ## できること
 
@@ -26,7 +30,7 @@ Mermaid の描画には Chrome を使います。`npm install` のときに自�
 - 表紙(押印欄つき)、改訂履歴、ページ番号とリンクのある目次を作る
 - 章ごとにシートを分け、見出しに番号を付ける
 - Mermaid の図と画像を貼り、「図 1」のような番号を付ける。図の説明は Mermaid の `accTitle` から取る
-- 横幅は必ず用紙1枚に収め、図や表の行の途中で切れない位置で改ページする。ページをまたぐ表には、見出し行を付け直す
+- 印刷の設定も付ける。横幅は用紙1枚に収め、図や表の行が途中で切れない位置で改ページする。ページをまたぐ表には、見出し行を付け直す
 - 表、箇条書き、番号つきリスト、チェックリスト、引用、コード、太字、打ち消し線、リンク
 
 ## 原稿の書き方
@@ -91,7 +95,18 @@ node dist/cli.js spec.md --theme my-theme.yaml
 
 ## プログラムから使う
 
-変換の中心部は、ファイルやブラウザーの起動に触れません。読み込みと図の描画を関数で渡すので、サーバーやブラウザーの中からも呼べます。
+ビルドしたあと、使う側のプロジェクトで `npm install <masugrid の場所>` を実行すると、読み込めるようになります。
+
+```ts
+import { readFile, writeFile } from "node:fs/promises";
+import { convertFile } from "masugrid/node";
+
+await writeFile("spec.xlsx", await convertFile(await readFile("spec.md", "utf8"), { baseDir: "." }));
+```
+
+`convertFile` には、ファイルの読み込みと Mermaid の描画が付いています。`baseDir` は、原稿に書いた画像やテーマのパスの起点です。
+
+変換の中心部の `convert` は、ファイルやブラウザーの起動に触れません。読み込みと図の描画を関数で渡すので、サーバーやブラウザーの中からも呼べます。
 
 ```ts
 import { convert } from "masugrid";
@@ -99,12 +114,11 @@ import { convert } from "masugrid";
 const xlsx = await convert(markdown, { theme, loadFile, renderDiagrams });
 ```
 
-Node.js では、ファイルの読み込みと Mermaid の描画が付いた `convertFile` を `masugrid/node` から使えます。
-
 ## まだできないこと
 
 - 脚注、数式、文の途中の画像、SVG や WebP の画像、ウェブ上の画像
 - 図を Excel の図形として編集すること(画像として貼ります)
+- A4 以外の用紙をテーマで選ぶこと(雛形を使うときは、A3、B4、B5、レターも雛形のとおりになります)
 - 同じセルの中の一部だけをリンクにすること(Excel の制限のため、URL を文字で添えます)
 
 等幅でないフォント(游ゴシック、メイリオなど)では、文字の幅を見積もりで決めるため、行数が多めになることがあります。
