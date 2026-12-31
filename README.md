@@ -6,25 +6,27 @@ Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel �
 
 [変換のページ](https://ibuki-aizawa.github.io/masugrid/)で、何も入れずに試せます。変換はブラウザーの中だけで行い、原稿をどこにも送信しません。
 
-> 開発中の試作です。[examples](examples) の見本2つは、Microsoft Excel での画面の表示と印刷プレビューを確かめています。ほかの原稿や雛形では、提出の前に印刷プレビューを確かめてください。設定の書き方は、これから変わることがあります。
+> 開発中の試作です。[examples](https://github.com/ibuki-aizawa/masugrid/tree/main/examples) の見本2つは、Microsoft Excel での画面の表示と印刷プレビューを確かめています。ほかの原稿や雛形では、提出の前に印刷プレビューを確かめてください。設定の書き方は、これから変わることがあります。
 
-![標準のテーマで変換した例](docs/standard.png)
+![標準のテーマで変換した例](https://raw.githubusercontent.com/ibuki-aizawa/masugrid/main/docs/standard.png)
 
 ## 使い方
 
-Git と Node.js 22.18 以上が必要です。npm にはまだ公開していないので、このリポジトリから使います。
+Node.js 22.18 以上が必要です。npm から入れて、原稿の Markdown を渡します。
 
 ```sh
-git clone https://github.com/ibuki-aizawa/masugrid.git
-cd masugrid
-npm install
-npm run build
-node dist/cli.js examples/spec.md -o spec.xlsx
+npm install -g masugrid --allow-scripts=puppeteer
+masugrid spec.md
 ```
 
-できあがりの例は [examples/spec.xlsx](examples/spec.xlsx) にあります。自分の仕様書を変換するときは、`examples/spec.md` をそのファイルの場所に替えてください。`-o` を省くと、原稿と同じ場所に同じ名前の `.xlsx` を作ります。
+原稿と同じ場所に、同じ名前の `spec.xlsx` ができます。別の場所や名前にするときは、`-o 提出用.xlsx` のように指定します。見本は、[原稿](https://github.com/ibuki-aizawa/masugrid/blob/main/examples/spec.md)と[できあがりの Excel](https://github.com/ibuki-aizawa/masugrid/blob/main/examples/spec.xlsx) を見てください。
 
-Mermaid の描画には Chrome を使います。`npm install` のときに自動で入ります。入らない環境では、`--browser` で手元の Chrome か Edge の場所を指定してください。コンテナの中で root として動かすときは、`--no-sandbox` を付けてください。図のない原稿なら、Chrome は要りません。
+入れずに一度だけ使うなら、`npx masugrid spec.md` でも変換できます。
+
+Mermaid の図は Chrome で描きます。`--allow-scripts=puppeteer` は、その Chrome を一緒に入れるための指定です。図のない原稿なら、Chrome は要りません。
+
+- **「ブラウザーを起動できません」と出たとき:** そこに表示される `npx puppeteer …` のコマンドを実行すると、Chrome が入ります。手元の Chrome か Edge の場所を `--browser` で指定しても動きます。
+- **コンテナの中で root として動かすとき:** `--no-sandbox` を付けてください。
 
 ## できること
 
@@ -61,9 +63,9 @@ theme: mono
 
 ## AI に仕様書を書いてもらう
 
-書き方の決まりを1つのファイルにまとめた [docs/ai-guide.md](docs/ai-guide.md) を用意しています。これを、お使いの AI に渡してください。文章を書ける AI なら、どれでも使えます。
+書き方の決まりを1つのファイルにまとめた [AI 用の案内](https://github.com/ibuki-aizawa/masugrid/blob/main/docs/ai-guide.md)を用意しています。これを、お使いの AI に渡してください。文章を書ける AI なら、どれでも使えます。
 
-1. **案内を渡す:** `docs/ai-guide.md` を添付するか、中身を貼り付けます。手元のファイルを読める AI には、ファイルの場所を伝えます。
+1. **案内を渡す:** 上のリンクからファイルを保存して添付するか、中身を貼り付けます。手元のファイルを読める AI には、保存した場所を伝えます。
 2. **頼む:** 要件のメモや議事録などの資料と一緒に、次のように頼みます。
 
    ```text
@@ -76,7 +78,7 @@ theme: mono
    資料から分からないことは、書き始める前に質問してください。
    ```
 
-3. **保存して変換する:** できた Markdown を `spec.md` のような名前で保存し、`node dist/cli.js spec.md` で変換します。画像を使うときは、原稿に書かれたパスに置きます。
+3. **保存して変換する:** できた Markdown を `spec.md` のような名前で保存し、`masugrid spec.md` で変換します。画像を使うときは、原稿に書かれたパスに置きます。
 4. **直してもらう:** 「注意:」で始まる行やエラーが出たら、その文をそのまま AI に渡し、直した全体をもう一度もらいます。
 5. **確かめる:** 書かれた内容が正しいかと、Excel の印刷プレビューを、提出の前に見ます。
 
@@ -101,20 +103,20 @@ mermaid:
 ```
 
 ```sh
-node dist/cli.js spec.md --theme my-theme.yaml
+masugrid spec.md --theme my-theme.yaml
 ```
 
-表紙の組み方は `cover.layout` で選びます。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
+表紙の組み方は `cover.layout` で選びます(0.1.0 以降)。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
 
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 
-書ける項目と標準の値は [src/theme.ts](src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。
+書ける項目と標準の値は [src/theme.ts](https://github.com/ibuki-aizawa/masugrid/blob/main/src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。
 
 ### お客様指定の Excel を雛形にする
 
 テーマの `excelTemplate` に xlsx を指定すると、表紙とページ枠をその Excel から写します。
 
-![お客様の様式を雛形にした例](docs/customer.png)
+![お客様の様式を雛形にした例](https://raw.githubusercontent.com/ibuki-aizawa/masugrid/main/docs/customer.png)
 
 - **表紙:** 「表紙」という名前のシートを、列の幅、行の高さ、書式、画像ごと写します。
 - **ページ枠:** `{{body}}` と書いたセルのあるシートを使います。その行より上が、各ページの先頭に繰り返す枠になります。本文を置く幅まで、`{{body}}` のセルを横に結合してください。このシートの列は、すべて同じ幅にします。
@@ -122,11 +124,16 @@ node dist/cli.js spec.md --theme my-theme.yaml
 
 図形、テキストボックス、グラフ、条件付き書式、入力規則は写しません。見つけたときは注意を出します。日付や数値の表示形式も写さないので、雛形には文字として入れてください。
 
-例は [examples/themes](examples/themes) にあります。
+例は [examples/themes](https://github.com/ibuki-aizawa/masugrid/tree/main/examples/themes) にあります。
 
 ## プログラムから使う
 
-ビルドしたあと、使う側のプロジェクトで `npm install <masugrid の場所>` を実行すると、読み込めるようになります。
+使う側のプロジェクトに入れます。2行目は、図を描く Chrome を入れるコマンドです。図を使わないなら要りません。
+
+```sh
+npm install masugrid
+npx puppeteer browsers install chrome-headless-shell
+```
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises";
@@ -157,12 +164,22 @@ const xlsx = await convert(markdown, { theme, loadFile, renderDiagrams });
 ## 開発
 
 ```sh
+git clone https://github.com/ibuki-aizawa/masugrid.git
+cd masugrid
+npm install
+npm run build
+node dist/cli.js examples/spec.md -o spec.xlsx
+```
+
+`npm install` で Chrome が入らなかったときは、`npx puppeteer browsers install chrome-headless-shell` を実行してください。
+
+```sh
 npm run check   # 型の検査
 npm test        # テスト。TEST_BROWSER=1 を付けると、本物のブラウザーを使うテストも動く
 ```
 
 ## ライセンス
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](https://github.com/ibuki-aizawa/masugrid/blob/main/LICENSE)
 
 依存しているライブラリには、それぞれのライセンスが適用されます。Mermaid が使う elkjs は EPL-2.0 です。ライブラリをまとめて1つのファイルにして配るときは、各ライブラリの著作権表示とライセンスを付けてください。

@@ -19,7 +19,9 @@ export async function renderDiagrams(
   const browser = await puppeteer.launch({
     executablePath, headless: executablePath ? true : "shell", args: noSandbox ? ["--no-sandbox"] : [],
   }).catch((e: Error) => {
-    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell を実行してください。\n${e.message}`);
+    // puppeteer の版ごとに使う Chrome が決まっているので、版も添える。付けないと、別の版が入って動かないことがある
+    const version = e.message.match(/\(ver\. ([\d.]+)\)/)?.[1];
+    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""} を実行してください。\n${e.message}`);
   });
   try {
     const out: Diagram[] = [];
