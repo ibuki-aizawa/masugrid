@@ -152,3 +152,9 @@ test("列が多すぎる表は、直し方を添えて止まる", async () => {
 test("壊れた front matter は、理由を出して止まる", async () => {
   await assert.rejects(run("---\ntitle: [\n---\n\nx"), /front matter を読めません/);
 });
+test("改訂履歴は、改訂内容が短くても、余った幅を改訂内容の列に渡す", async () => {
+  const r = await run(`${META}# 章\n\n本文`);
+  const s = r.sheet("改訂履歴");
+  const width = (text: string) => { const [row, col] = find(s, text).at; return s.merges.find((m) => m.row === row && m.col === col)?.cols ?? 1; };
+  assert.ok(width("初版") > width("2026-12-30"));
+});

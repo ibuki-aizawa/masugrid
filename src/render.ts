@@ -306,11 +306,11 @@ class Renderer {
     this.rows(g, head!, body, col, cols, n.align?.map((a) => a ?? undefined));
   }
 
-  rows(g: Grid, head: Run[][], body: Run[][][], col: number, cols: number, align: (Style["h"])[] = []): void {
+  rows(g: Grid, head: Run[][], body: Run[][][], col: number, cols: number, align: (Style["h"])[] = [], widest?: number): void {
     if (head.length > cols) throw new SpecError(`列が ${head.length} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
     const look = this.theme.table;
     const bold = head.map((c) => c.map((r) => ({ ...r, bold: look.headBold, color: look.headColor })));
-    const widths = this.columnWidths([head, ...body], cols);
+    const widths = this.columnWidths([head, ...body], cols, widest);
     const measure = (row: Run[][]) => Math.max(1, ...row.map((c, i) => this.lines(plain(c), widths[i]!)));
     const draw = (row: Run[][], rows: number, isHead: boolean) => {
       let x = col;
@@ -333,8 +333,8 @@ class Renderer {
     }
   }
 
-  /** 表の列幅をマスの数で決める。合計は必ず cols になる */
-  columnWidths(rows: Run[][][], cols: number): number[] {
+  /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す */
+  columnWidths(rows: Run[][][], cols: number, widest?: number): number[] {
     const count = rows[0]!.length;
     const em = this.theme.text.size * 96 / 72;
     const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + 6) / this.layout.cellW));
@@ -345,7 +345,7 @@ class Renderer {
     const pick = (score: (i: number) => number) => natural.reduce((best, _, i) => (score(i) > score(best) ? i : best), 0);
     if (sum(natural) <= cols) {
       const w = [...natural];
-      w[pick((i) => natural[i]!)]! += cols - sum(natural); // 余りは、いちばん長い列に渡す
+      w[widest ?? pick((i) => natural[i]!)]! += cols - sum(natural);
       return w;
     }
     const w = [...least];
@@ -488,7 +488,7 @@ class Renderer {
     this.title(g, this.theme.labels.revisions);
     const cell = (text: string): Run[] => [{ text }];
     this.rows(g, this.theme.labels.revisionColumns.map(cell),
-      this.doc.revisions.map((r) => [r.version, r.date, r.author, r.description].map(cell)), this.left, this.width, ["center", "center", "center", "left"]);
+      this.doc.revisions.map((r) => [r.version, r.date, r.author, r.description].map(cell)), this.left, this.width, ["center", "center", "center", "left"], 3);
     return g;
   }
 
