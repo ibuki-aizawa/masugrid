@@ -88,3 +88,35 @@ test("改訂履歴と目次の題は、章の見出しと別に決められる",
   const t = find(s, "目次").style;
   assert.deepEqual([t.font?.size, t.font?.color, t.h ?? "left"], [16, "14376B", "left"]);
 });
+
+const ALERTS = [["NOTE", "補足"], ["TIP", "ヒント"], ["IMPORTANT", "重要"], ["WARNING", "警告"], ["CAUTION", "注意"]] as const;
+const alerts = async (theme: unknown) => {
+  const s = (await run(`# 章\n\n${ALERTS.map(([k]) => `> [!${k}]\n> ${k} の文`).join("\n\n")}\n\n> 引用の文`, { theme })).sheet("1.章");
+  const look = (label: string, body: string) => {
+    const head = find(s, label), text = find(s, body);
+    const bar = (row: number) => s.cells.get(`${row},${head.at[1] - 1}`)?.style.border?.left;
+    assert.deepEqual([text.style.fill, bar(text.at[0])], [head.style.fill, bar(head.at[0])], "見出しと本文で、塗りと線がそろう");
+    const own = s.cells.get(head.at.join(","))!.value;
+    return { color: (Array.isArray(own) ? own[0]!.color : undefined) ?? head.style.font?.color, fill: head.style.fill, bar: bar(head.at[0]) };
+  };
+  return { kinds: ALERTS.map(([k, label]) => look(label, `${k} の文`)), quote: look("引用の文", "引用の文") };
+};
+test("アラートの見出し、塗り、線の色は、種類ごとに違う", async () => {
+  const { kinds, quote } = await alerts("standard");
+  for (const pick of [(x: typeof quote) => x.color, (x: typeof quote) => x.fill, (x: typeof quote) => x.bar?.color]) assert.equal(new Set([...kinds, quote].map(pick)).size, 6);
+  assert.deepEqual([quote.fill, quote.bar], ["F7F7F7", { line: "thick", color: "A6A6A6" }]);
+});
+test("白黒のテーマでは、アラートに色を付けず、引用と同じ見た目にする", async () => {
+  const { kinds, quote } = await alerts({ extends: "mono", quote: { fill: "EEEEEE" } });
+  assert.deepEqual([quote.fill, quote.bar], ["EEEEEE", { line: "double", color: "000000" }]);
+  for (const k of kinds) assert.deepEqual(k, quote);
+});
+test("アラートの色は、テーマの YAML で種類ごとに変えられる", async () => {
+  const yaml = "quote: { bar: medium }\nalerts:\n  note: { color: 000000, barColor: 123456 }\n  tip: { fill: null }\n";
+  const t = await resolveTheme("x.yaml", from({ "x.yaml": yaml }));
+  const { kinds: [note, tip, important], quote } = await alerts(t);
+  assert.deepEqual(note, { color: "000000", fill: "EEF4FB", bar: { line: "medium", color: "123456" } });
+  assert.deepEqual([tip!.fill, tip!.bar!.color], [quote.fill, "4C9A50"]);
+  assert.equal(important!.bar!.line, "medium");
+  await assert.rejects(resolveTheme({ alerts: { info: { color: "000000" } } }, from({})), /alerts/);
+});

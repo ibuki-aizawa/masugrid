@@ -19,6 +19,12 @@ const heading = z.strictObject({
   indent: z.number().int().min(0).max(5).describe("左端から文字までの字下げ"),
 });
 
+const alert = z.strictObject({
+  color: color.nullable().describe("見出しの文字の色。null なら本文と同じ"),
+  fill: color.nullable().describe("塗りの色。null なら引用と同じ"),
+  barColor: color.nullable().describe("左の線の色。null なら引用と同じ。線の種類は quote.bar で決まる"),
+});
+
 export const themeSchema = z.strictObject({
   name: z.string(),
   page: z.strictObject({
@@ -49,6 +55,7 @@ export const themeSchema = z.strictObject({
   }),
   code: z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color }),
   quote: z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color }),
+  alerts: z.strictObject({ note: alert, tip: alert, important: alert, warning: alert, caution: alert }).describe("[!NOTE] などのアラートの、種類ごとの色"),
   link: z.strictObject({ color, showUrl: z.boolean().describe("リンクの後ろに URL を書く") }),
   list: z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") }),
   cover: z.strictObject({
@@ -92,6 +99,13 @@ const standard: Theme = {
   table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040", sides: true, stripe: null, headRows: 1, headAlign: "center", indent: 0 },
   code: { fill: "F5F5F5", line: "thin", lineColor: "A6A6A6", inlineColor: "7F3F00" },
   quote: { fill: "F7F7F7", bar: "thick", barColor: "A6A6A6" },
+  alerts: {
+    note: { color: "1F5FA8", fill: "EEF4FB", barColor: "2F75C0" },
+    tip: { color: "2E7031", fill: "EFF7EF", barColor: "4C9A50" },
+    important: { color: "6B3FA0", fill: "F5F0FB", barColor: "8A5CC4" },
+    warning: { color: "855900", fill: "FFF8E1", barColor: "E0A100" },
+    caution: { color: "B3261E", fill: "FDF0EF", barColor: "D0362C" },
+  },
   link: { color: "0563C1", showUrl: true },
   list: { bullets: ["・"] },
   cover: {
@@ -124,6 +138,8 @@ export function coerce(v: unknown, key = ""): unknown {
   return typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
 }
 
+const plainAlert = { color: null, fill: null, barColor: null };
+
 /** 白黒で印刷する前提のテーマ。色を使わず、線と太さで見分ける */
 const mono: Json = {
   name: "mono",
@@ -133,6 +149,7 @@ const mono: Json = {
   table: { headFill: "D9D9D9", lineColor: "000000" },
   code: { fill: null, lineColor: "000000", inlineColor: "000000" },
   quote: { fill: null, bar: "double", barColor: "000000" },
+  alerts: { note: plainAlert, tip: plainAlert, important: plainAlert, warning: plainAlert, caution: plainAlert },
   link: { color: "000000" },
   cover: { line: "double", lineColor: "000000" },
 };

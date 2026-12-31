@@ -41,6 +41,7 @@ Mermaid の図は Chrome で描きます。`--allow-scripts=puppeteer` は、そ
 - Mermaid の図と画像を貼り、「図 1」のような番号を付ける。図の説明は Mermaid の `accTitle` から取る
 - 印刷の設定も付ける。横幅は用紙1枚に収め、図や表の行が途中で切れない位置で改ページする。ページをまたぐ表には、見出し行を付け直す
 - 表、箇条書き、番号つきリスト、チェックリスト、引用、コード、太字、打ち消し線、リンク
+- `> [!NOTE]` などのアラート。補足、ヒント、重要、警告、注意を色で分ける
 
 ## 原稿の書き方
 
@@ -112,6 +113,17 @@ masugrid spec.md --theme my-theme.yaml
 ```
 
 表紙の組み方は `cover.layout` で選びます(0.1.1 以降)。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
+
+アラートの色は `alerts` で種類ごとに変えます(0.1.1 より後の版)。`color` は見出しの文字、`fill` は塗り、`barColor` は左の線です。`null` にすると、文字は本文、塗りと線は引用(`quote`)と同じ色になります。`mono` では、すべて `null` です。
+
+```yaml
+alerts:
+  note: { color: 1F5FA8, fill: EEF4FB, barColor: 2F75C0 } # 補足
+  tip: { color: 2E7031, fill: EFF7EF, barColor: 4C9A50 } # ヒント
+  important: { color: 6B3FA0, fill: F5F0FB, barColor: 8A5CC4 } # 重要
+  warning: { color: 855900, fill: FFF8E1, barColor: E0A100 } # 警告
+  caution: { color: B3261E, fill: FDF0EF, barColor: D0362C } # 注意
+```
 
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 

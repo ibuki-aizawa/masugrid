@@ -31,6 +31,11 @@ const PAPER: Record<number, readonly [number, number]> = { 1: [8.5, 11], 8: [11.
 const SAFE_HEIGHT = 0.95;
 /** 字下げ1つ分の幅(px)の目安 */
 const INDENT = 10;
+/** [!NOTE] などのアラートの、テーマでの名前と見出し */
+const ALERTS = {
+  NOTE: { key: "note", label: "補足" }, TIP: { key: "tip", label: "ヒント" }, IMPORTANT: { key: "important", label: "重要" },
+  WARNING: { key: "warning", label: "警告" }, CAUTION: { key: "caution", label: "注意" },
+} as const;
 
 interface TocEntry { depth: number; label: string; grid: Grid; row: number; page: number; slug: string }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
@@ -378,20 +383,24 @@ class Renderer {
   }
 
   quote(g: Grid, n: Blockquote, col: number, cols: number): void {
-    const look = this.theme.quote;
-    const labels: Record<string, string> = { NOTE: "補足", TIP: "ヒント", IMPORTANT: "重要", WARNING: "警告", CAUTION: "注意" };
+    const { quote: look, alerts } = this.theme;
     let children = n.children as RootContent[];
     const p = children[0];
     const t = p?.type === "paragraph" ? p.children[0] : undefined;
-    const alert = t?.type === "text" ? /^\[!(\w+)\]\s*/.exec(t.value) : null;
+    const alert = t?.type === "text" ? /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/.exec(t.value) : null;
+    const kind = alert?.[1] as keyof typeof ALERTS | undefined;
+    const colors = kind && alerts[ALERTS[kind].key];
     const start = g.row;
-    if (alert && labels[alert[1]!] && p?.type === "paragraph" && t?.type === "text") {
-      this.text(g, col + 1, cols - 1, [{ text: labels[alert[1]!]!, bold: true }]);
+    if (alert && kind && p?.type === "paragraph" && t?.type === "text") {
+      this.text(g, col + 1, cols - 1, [{ text: ALERTS[kind].label, bold: true, ...(colors?.color && { color: colors.color }) }]);
       const rest = [{ ...t, value: t.value.slice(alert[0].length) }, ...p.children.slice(1)];
       children = [...(toString(rest) ? [{ ...p, children: rest }] : []), ...children.slice(1)];
     }
     this.blocks(g, children, col + 1, cols - 1);
-    g.frame({ row: start, col, rows: g.row - start, cols }, { fill: look.fill ?? undefined, border: look.bar ? { left: { line: look.bar, color: look.barColor } } : undefined });
+    g.frame({ row: start, col, rows: g.row - start, cols }, {
+      fill: colors?.fill ?? look.fill ?? undefined,
+      border: look.bar ? { left: { line: look.bar, color: colors?.barColor ?? look.barColor } } : undefined,
+    });
   }
 
   fit(p: { width: number; height: number }, cols: number): { width: number; height: number } {
