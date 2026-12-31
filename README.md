@@ -111,7 +111,7 @@ mermaid:
 masugrid spec.md --theme my-theme.yaml
 ```
 
-表紙の組み方は `cover.layout` で選びます(0.1.0 以降)。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
+表紙の組み方は `cover.layout` で選びます(0.1.1 以降)。`center`（標準）のほかに、`band`（色の帯）、`side`（左端の色の柱）、`plain`（左寄せ）、`formal`（外枠と日付つきの押印欄）があります。`cover.approval` に見出しを並べると、原稿に `approval` がなくても表紙に押印欄が付きます。
 
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 

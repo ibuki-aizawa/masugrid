@@ -1,6 +1,6 @@
 {
   "name": "masugrid",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Markdown の仕様書を、Mermaid の図ごと Excel 方眼紙に変換する",
   "keywords": [
     "markdown",
@@ -44,6 +44,7 @@
     "build": "tsc -p tsconfig.build.json",
     "build:web": "node web/build.mjs",
     "prepack": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && npm run build",
+    "release": "npm run prepack && npm publish",
     "check": "tsc -p tsconfig.json && tsc -p web",
     "test": "node --test 'test/*.test.ts'"
   },
