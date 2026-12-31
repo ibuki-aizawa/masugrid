@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import puppeteer from "puppeteer";
+import { readTemplate } from "../src/index.ts";
+
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+
+test("Web の変換画面は、見本をコマンド版と同じマスの Excel にし、よそと通信しない", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す", timeout: 90_000 }, async (t) => {
+  await promisify(execFile)(process.execPath, ["web/build.mjs"]);
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url!, "http://x").pathname.replace(/^\/masugrid\//, "").replace(/^$/, "index.html");
+    const data = await readFile(join("web/dist", normalize(`/${path}`))).catch(() => undefined);
+    res.writeHead(data ? 200 : 404, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" }).end(data);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = await mkdtemp(join(tmpdir(), "web-"));
+  const browser = await puppeteer.launch({ args: ["--no-sandbox"], env: { ...process.env, LC_ALL: "C.UTF-8" } });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 2 }); // コマンド版が図を描くときと同じ細かさ
+  const outside: string[] = [], errors: string[] = [];
+  page.on("request", (r) => { if (!/^(data|blob):/.test(r.url()) && !(r.url().startsWith(`${origin}/masugrid/`) && r.method() === "GET")) outside.push(r.url()); });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (["error", "warn"].includes(m.type())) errors.push(m.text()); });
+  const cdp = await browser.target().createCDPSession();
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir });
+
+  const convert = async () => {
+    await page.click("#convert");
+    await page.waitForFunction(() => !(document.getElementById("convert") as HTMLButtonElement).disabled);
+    return page.$eval("#message", (e) => e.textContent);
+  };
+  const write = (text: string) => page.$eval("#source", (e, v) => { (e as HTMLTextAreaElement).value = v; }, text);
+
+  await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
+  assert.equal(await convert(), "変換しました。");
+  await page.click("#download");
+  for (let i = 0; i < 50 && !(await readdir(dir)).includes("見本.xlsx"); i++) await wait(100);
+  const sheets = async (path: string) => readTemplate(new Uint8Array(await readFile(path)), () => {}).sheets
+    .map(({ name, cells, merges, colPx, pictures }) => ({ name, cells: [...cells], merges, colPx, pictures: pictures.length }));
+  assert.deepEqual(await sheets(join(dir, "見本.xlsx")), await sheets("examples/spec.xlsx"));
+
+  await write("# 章\n\n```mermaid\nflowchart LR\n A --> \n```\n");
+  assert.match((await convert())!, /^3 行目の Mermaid を図にできません/);
+
+  // 足りない画像は、選び足すと変換できる
+  await write("# 章\n\n![画面](img/a.png)\n");
+  assert.match((await convert())!, /a\.png.*「ファイルを開く」/s);
+  await writeFile(join(dir, "a.png"), await readFile("examples/images/screen.png"));
+  await writeFile(join(dir, "my.yaml"), "extends: standard\n");
+  await (await page.$("input#picker"))!.uploadFile(join(dir, "a.png"), join(dir, "my.yaml"));
+  await page.waitForFunction(() => document.querySelectorAll("#files li").length === 3);
+  assert.equal(await page.$eval("#theme", (e) => (e as HTMLSelectElement).value), "my.yaml");
+  assert.equal(await convert(), "変換しました。");
+
+  assert.deepEqual({ outside, errors }, { outside: [], errors: [] });
+});

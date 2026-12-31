@@ -1,0 +1,200 @@
+// 変換画面。原稿とファイルはこのページのメモリーにだけ置き、どこにも送らない。
+import "./zod.ts"; // いちばん先に読み込む
+import { convert, SpecError, type LoadFile } from "../src/index.ts";
+import { renderDiagrams } from "./diagrams.ts";
+import { drawSheet, readSheets } from "./preview.ts";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const source = $<HTMLTextAreaElement>("source"), themeSelect = $<HTMLSelectElement>("theme"), picker = $<HTMLInputElement>("picker");
+const convertButton = $<HTMLButtonElement>("convert"), download = $<HTMLAnchorElement>("download");
+const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("tabs"), stage = $("stage"), panel = $("source-panel");
+
+/** 原稿から使うファイル。鍵は、フォルダーを含まない名前 */
+const files = new Map<string, Blob>();
+let outputName = "仕様書.xlsx";
+
+const baseName = (path: string) => path.replace(/^.*[\\/]/, "");
+const isTheme = (name: string) => /\.(ya?ml|json)$/i.test(name);
+
+function showFiles(): void {
+  chips.replaceChildren(...[...files.keys()].map((name) => {
+    const li = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "外す";
+    remove.setAttribute("aria-label", `${name} を外す`);
+    remove.onclick = () => { files.delete(name); showFiles(); };
+    li.append(name, remove);
+    return li;
+  }));
+  const chosen = themeSelect.value;
+  for (const o of [...themeSelect.options]) if (isTheme(o.value)) o.remove();
+  for (const name of files.keys()) if (isTheme(name)) themeSelect.add(new Option(name, name));
+  themeSelect.value = chosen;
+  if (themeSelect.selectedIndex < 0) themeSelect.value = "";
+}
+
+async function readText(file: Blob): Promise<string> {
+  const data = await file.arrayBuffer();
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(data); }
+  catch { return new TextDecoder("shift_jis").decode(data); } // 古い Windows のメモ帳で保存した原稿
+}
+
+async function addFiles(list: Iterable<File>): Promise<void> {
+  say("");
+  for (const file of list) {
+    if (/\.(md|markdown|txt)$/i.test(file.name)) {
+      source.value = await readText(file);
+      outputName = file.name.replace(/\.[^.]+$/, ".xlsx");
+    } else if (/\.(png|jpe?g|gif|xlsx)$/i.test(file.name) || isTheme(file.name)) {
+      files.set(file.name, file);
+      showFiles();
+      if (isTheme(file.name)) themeSelect.value = file.name;
+    } else say(`${file.name} は使えません。Markdown の原稿、PNG・JPEG・GIF の画像、テーマの YAML、雛形の xlsx を選んでください。`, true);
+  }
+}
+
+const loadFile: LoadFile = async (path) => {
+  const file = files.get(baseName(path));
+  if (!file) throw new SpecError(`${baseName(path)} がありません`);
+  return new Uint8Array(await file.arrayBuffer());
+};
+
+function say(text: string, isError = false): void {
+  message.textContent = text;
+  message.classList.toggle("is-error", isError);
+}
+
+/** 押印欄。終わった工程に「済」を押す */
+function stamp(step: "read" | "draw" | "build", state: "" | "now" | "done", text = ""): void {
+  const el = $(`step-${step}`);
+  el.dataset.state = state;
+  el.querySelector(".stamp")!.textContent = state === "done" ? "済" : text;
+}
+
+function showSheets(xlsx: Uint8Array): void {
+  const sheets = readSheets(xlsx);
+  const show = (i: number) => {
+    [...tabs.children].forEach((t, k) => {
+      t.setAttribute("aria-selected", String(k === i));
+      (t as HTMLElement).tabIndex = k === i ? 0 : -1;
+    });
+    const sheet = drawSheet(sheets[i]!);
+    stage.setAttribute("aria-labelledby", `tab-${i}`);
+    stage.replaceChildren(sheet);
+    stage.scrollTo(0, 0);
+    fit();
+  };
+  tabs.replaceChildren(...sheets.map((s, i) => {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.id = `tab-${i}`;
+    tab.role = "tab";
+    tab.setAttribute("aria-controls", "stage");
+    tab.textContent = s.name;
+    tab.onclick = () => show(i);
+    tab.onkeydown = (e) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: sheets.length - 1 }[e.key];
+      if (next === undefined || !sheets[next]) return;
+      e.preventDefault();
+      show(next);
+      (tabs.children[next] as HTMLElement).focus();
+    };
+    return tab;
+  }));
+  tabs.hidden = false;
+  stage.classList.remove("is-empty");
+  show(0);
+}
+
+/** シートを、枠の幅に収まる大きさまで縮める */
+function fit(): void {
+  const sheet = stage.querySelector<HTMLElement>(".sheet");
+  if (!sheet) return;
+  const k = Math.min(1, stage.clientWidth / parseFloat(sheet.style.width));
+  sheet.style.transform = `scale(${k})`;
+  // 縮めても場所は元の大きさのまま残るので、その分を詰める
+  sheet.style.marginBottom = `${parseFloat(sheet.style.height) * (k - 1)}px`;
+}
+new ResizeObserver(fit).observe(stage);
+
+async function run(): Promise<void> {
+  if (!source.value.trim()) { say("原稿が空です。Markdown を貼り付けるか、ファイルを開いてください。", true); source.focus(); return; }
+  convertButton.disabled = true;
+  download.hidden = true;
+  notes.replaceChildren();
+  say("変換しています…");
+  stamp("read", "now"); stamp("draw", ""); stamp("build", "");
+  const warnings: string[] = [];
+  try {
+    await new Promise((r) => setTimeout(r)); // 押したことが画面に出てから始める
+    const xlsx = await convert(source.value, {
+      theme: themeSelect.value || undefined,
+      loadFile,
+      renderDiagrams: (sources, theme) => {
+        stamp("read", "done");
+        return renderDiagrams(sources, theme, (done, total) => stamp("draw", done === total ? "done" : "now", `${done}/${total}`));
+      },
+      onWarning: (m) => warnings.push(m),
+    });
+    for (const step of ["read", "draw", "build"] as const) stamp(step, "done");
+    if (download.href) URL.revokeObjectURL(download.href);
+    download.href = URL.createObjectURL(new Blob([xlsx as Uint8Array<ArrayBuffer>], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    download.download = outputName;
+    download.textContent = `${outputName} をダウンロード`;
+    download.hidden = false;
+    showSheets(xlsx);
+    say(warnings.length ? `変換しました。注意が ${warnings.length} 件あります。` : "変換しました。");
+    notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
+  } catch (e) {
+    tabs.hidden = true; // 前に変換した Excel を、今の原稿の結果と見間違えないように消す
+    stage.replaceChildren();
+    for (const step of ["read", "draw", "build"] as const) if ($(`step-${step}`).dataset.state !== "done") stamp(step, "");
+    if (!(e instanceof SpecError)) console.error(e);
+    const text = (e as Error).message;
+    say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$/.test(text) ? `${text}\n「ファイルを開く」から、このファイルも選んでください。` : text, true);
+  } finally {
+    convertButton.disabled = false;
+  }
+}
+
+/** 見本を読み込む。原稿と一緒に使うファイルも、自分で開いたときと同じように並べる */
+async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
+  const get = async (name: string) => {
+    const r = await fetch(`sample/${name}`);
+    if (!r.ok) throw new Error(`${name}: ${r.status}`);
+    return r.blob();
+  };
+  try {
+    const names = ["screen.png", ...(theme ? ["customer.yaml", "customer.xlsx"] : [])];
+    const [text, ...blobs] = await Promise.all([get("spec.md").then((b) => b.text()), ...names.map(get)]);
+    source.value = text!;
+    source.scrollTop = 0;
+    files.clear();
+    names.forEach((name, i) => files.set(name, blobs[i] as Blob));
+    showFiles();
+    themeSelect.value = theme;
+    outputName = "見本.xlsx";
+    say("");
+  } catch (e) {
+    say(`見本を読み込めません。通信を確かめてください。\n${(e as Error).message}`, true);
+  }
+}
+
+convertButton.onclick = run;
+$("open").onclick = () => picker.click();
+picker.onchange = async () => { await addFiles(picker.files ?? []); picker.value = ""; };
+$("sample-standard").onclick = () => loadSample("");
+$("sample-customer").onclick = () => loadSample("customer.yaml");
+panel.ondragover = (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); panel.classList.add("is-over"); } };
+panel.ondragleave = (e) => { if (!panel.contains(e.relatedTarget as Node | null)) panel.classList.remove("is-over"); };
+panel.ondrop = (e) => {
+  panel.classList.remove("is-over");
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  void addFiles(e.dataTransfer.files);
+};
+
+convertButton.disabled = false;
+// 戻るボタンで開き直したときは、ブラウザーが残した原稿を消さない
+if (!source.value) void loadSample("");

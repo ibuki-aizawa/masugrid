@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 原稿をよそへ送れないように、通信先をこのサイトだけに限る -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Masugrid: Markdown の仕様書を Excel 方眼紙に変換</title>
+<meta name="description" content="Markdown で書いた仕様書を、Mermaid の図ごと、提出用の Excel 方眼紙に変換するオープンソースの道具です。このページで、原稿を送信せずに試せます。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' fill='%23fff' stroke='%2316324a' stroke-width='2'/%3E%3Cpath d='M16 1v30M1 16h30' stroke='%2316324a' stroke-width='2'/%3E%3Crect x='17' y='17' width='13' height='13' fill='%23d03a2b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="logo" href="./" aria-label="Masugrid"><b>M</b><b>a</b><b>s</b><b>u</b><b>g</b><b>r</b><b>i</b><b>d</b></a>
+    <nav class="top-nav" aria-label="ページ内とリポジトリ">
+      <a href="#about">できること</a>
+      <a href="#write">原稿の書き方</a>
+      <a href="https://github.com/ibuki-aizawa/masugrid">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1><span>Markdown の仕様書を、</span><span>提出できる&nbsp;</span><span>Excel 方眼紙に</span><span>変換します</span></h1>
+      <p class="lead"><span>Mermaid の図も、画像にして貼り付けます。</span><span>変換はこのブラウザーの中だけで行い、原稿をどこにも送信しません。</span></p>
+    </div>
+  </section>
+
+  <section class="wrap tool" aria-label="変換">
+    <div class="panel" id="source-panel">
+      <div class="panel-head">
+        <h2><label for="source">原稿</label></h2>
+        <div class="samples">見本を入れる:
+          <button type="button" class="link" id="sample-standard">標準</button>
+          <button type="button" class="link" id="sample-customer">お客様の様式</button>
+        </div>
+      </div>
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="ここに Markdown を貼り付けるか、ファイルを置いてください"></textarea>
+      <div class="attach">
+        <button type="button" class="button" id="open">ファイルを開く</button>
+        <input type="file" id="picker" multiple hidden>
+        <p class="hint">原稿の .md のほか、原稿で使う画像、テーマの YAML、雛形の xlsx も一緒に選べます。</p>
+      </div>
+      <ul class="files" id="files" aria-label="原稿と一緒に使うファイル"></ul>
+    </div>
+
+    <div class="action">
+      <div class="theme">
+        <label for="theme">テーマ</label>
+        <select id="theme">
+          <option value="">原稿の指定に従う</option>
+          <option value="standard">standard（標準）</option>
+          <option value="mono">mono（白黒印刷用）</option>
+        </select>
+      </div>
+      <button type="button" class="button primary" id="convert" disabled>Excel に変換</button>
+      <ol class="seals" aria-label="変換の進み具合">
+        <li id="step-read"><span class="seal-name">原稿</span><span class="stamp"></span></li>
+        <li id="step-draw"><span class="seal-name">図</span><span class="stamp"></span></li>
+        <li id="step-build"><span class="seal-name">Excel</span><span class="stamp"></span></li>
+      </ol>
+      <a class="button download" id="download" hidden>ダウンロード</a>
+    </div>
+
+    <div class="panel result">
+      <div class="panel-head"><h2>変換した Excel</h2></div>
+      <p class="message" id="message" role="status"></p>
+      <ul class="notes" id="notes"></ul>
+      <div class="tabs" id="tabs" role="tablist" aria-label="シート" hidden></div>
+      <div class="stage is-empty" id="stage" role="tabpanel" tabindex="0" aria-label="変換した Excel の表示">
+        <figure class="before">
+          <img src="standard.png" width="2034" height="960" alt="見本を変換した例。表紙、目次、表と図のある章">
+          <figcaption>見本を変換して印刷した例です。「Excel に変換」を押すと、ここに各シートが出ます。</figcaption>
+        </figure>
+      </div>
+    </div>
+    <noscript><p class="message is-error">変換には JavaScript が必要です。</p></noscript>
+  </section>
+
+  <section class="wrap band" id="about">
+    <h2>できること</h2>
+    <table class="spec">
+      <tr><th scope="row">割り付け</th><td>正方形のマスに割り付け、段落や表の行を必要な数だけ結合します。</td></tr>
+      <tr><th scope="row">表紙と目次</th><td>押印欄つきの表紙、改訂履歴、ページ番号とリンクのある目次を作ります。</td></tr>
+      <tr><th scope="row">章と見出し</th><td>章ごとにシートを分け、見出しに番号を付けます。</td></tr>
+      <tr><th scope="row">図と画像</th><td>Mermaid の図と画像を貼り、「図 1」のように番号を付けます。</td></tr>
+      <tr><th scope="row">印刷</th><td>横幅を用紙1枚に収め、図や表の行が途中で切れない位置で改ページします。</td></tr>
+    </table>
+    <h3>まだできないこと</h3>
+    <p>脚注、数式、SVG や WebP の画像、ウェブ上の画像には対応していません。図は画像として貼るので、Excel の図形としては編集できません。開発中の試作です。提出の前に、Excel の印刷プレビューを確かめてください。</p>
+  </section>
+
+  <section class="wrap band">
+    <h2>お客様指定の様式に合わせる</h2>
+    <div class="pair">
+      <div>
+        <p>お客様から渡された Excel を雛形にすると、表紙とページ枠をそのまま写し、文書名や版数を差し込みます。色やフォントは、テーマの YAML で変えられます。</p>
+        <p>上の画面で「お客様の様式」の見本を入れると、試せます。自分の雛形を使うときは、テーマの YAML と xlsx を一緒に開いてください。</p>
+      </div>
+      <img class="shot" src="customer.png" width="2034" height="960" loading="lazy" alt="架空のお客様の様式を雛形にした例。ロゴ入りの表紙と、文書名や版数の枠が付いたページ">
+    </div>
+  </section>
+
+  <section class="wrap band" id="write">
+    <h2>原稿の書き方</h2>
+    <div class="pair">
+      <div>
+        <p>文書名や版数は、先頭の <code>---</code> の間に書きます。<code>#</code> が章になり、章ごとにシートが分かれます。図は <code>```mermaid</code> で囲みます。</p>
+        <p>AI に書いてもらうときは、<a href="https://github.com/ibuki-aizawa/masugrid/blob/main/docs/ai-guide.md">AI に渡す案内</a>を添えて頼んでください。細かい決まりも、そこにまとめています。</p>
+      </div>
+<pre class="code" tabindex="0" aria-label="原稿の例">---
+title: 備品貸出管理システム
+subtitle: 基本設計書
+version: 1.0
+approval: [承認, 審査, 作成]
+---
+
+# はじめに
+
+## 目的
+
+備品の貸出を、申請から返却まで記録する。
+
+```mermaid
+flowchart LR
+  accTitle: 貸出の流れ
+  申請 --&gt; 承認 --&gt; 貸出 --&gt; 返却
+```</pre>
+    </div>
+  </section>
+
+  <section class="wrap band">
+    <h2>手元で使う</h2>
+    <div class="pair">
+      <div>
+        <p>コマンドでも変換できます。仕様書を Git で管理し、提出のときだけ Excel にする使い方に向いています。Git と Node.js 22.18 以上が必要です。</p>
+        <p>テーマの書き方やプログラムからの使い方は、<a href="https://github.com/ibuki-aizawa/masugrid#readme">README</a> にあります。</p>
+      </div>
+<pre class="code" tabindex="0" aria-label="コマンド">git clone https://github.com/ibuki-aizawa/masugrid.git
+cd masugrid
+npm install
+npm run build
+node dist/cli.js examples/spec.md -o spec.xlsx</pre>
+    </div>
+  </section>
+
+  <section class="wrap band">
+    <h2>原稿の扱い</h2>
+    <p>原稿、画像、雛形、できた Excel は、このブラウザーのメモリーの中だけで扱います。送信も保存もしないので、ページを閉じると消えます。ほかのサイトへは送れない設定にしています。このページ自体は GitHub Pages に置いているため、ページを開いたときの IP アドレスなどは GitHub に記録されることがあります。</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Masugrid は <a href="https://github.com/ibuki-aizawa/masugrid/blob/main/LICENSE">Apache License 2.0</a> のオープンソースです。</p>
+    <p>このページで使っているライブラリの著作権表示とライセンス、elkjs（EPL-2.0）のソースコードの入手先は、<a href="licenses.txt">ライセンス一覧</a>にあります。</p>
+  </div>
+</footer>
+</body>
+</html>
