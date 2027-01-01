@@ -188,6 +188,8 @@ revisions:
 
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 
+[Masugrid Studio](https://ibuki-aizawa.github.io/masugrid-studio/) では、YAML を書かずに、表紙、見出し、表の見た目を画面で決めてテーマを作れます。
+
 書ける項目と標準の値は [src/theme.ts](https://github.com/ibuki-aizawa/masugrid/blob/main/src/theme.ts) にあります。知らない項目や間違った値は、場所を示して止まります。
 
 ### お客様指定の Excel を雛形にする
