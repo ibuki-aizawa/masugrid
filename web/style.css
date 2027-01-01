@@ -51,6 +51,7 @@ main a, .foot a { color: inherit; text-underline-offset: 3px; }
 #source-panel { grid-area: source; }
 #source-panel.is-over { outline: 3px dashed var(--seal); outline-offset: -8px; }
 .result { grid-area: result; }
+.to-studio { grid-column: -2; } /* 変換した Excel の枠と同じ列の、すぐ下 */
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--m); min-height: 44px; padding: 4px 14px; background: var(--head); border-bottom: 1px solid var(--line); }
 .panel-head h2 { font-size: 15px; }
 .samples { font-size: 13px; }
@@ -70,7 +71,6 @@ main a, .foot a { color: inherit; text-underline-offset: 3px; }
 
 .action { grid-area: action; display: flex; flex-wrap: wrap; align-items: center; gap: 14px var(--m); }
 .theme { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
-.theme .link { padding-inline: 0; }
 .theme select { font: 15px/1.4 var(--gothic); color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 11px 8px; max-width: 220px; }
 .seals { display: flex; list-style: none; margin: 0; padding: 0; background: var(--paper); border: 1px solid var(--line); }
 .seals li { width: 64px; text-align: center; }

@@ -11,7 +11,7 @@ import { keep, openStudio, pack, takeKept } from "./studio.ts";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const source = $<HTMLTextAreaElement>("source"), themeSelect = $<HTMLSelectElement>("theme"), picker = $<HTMLInputElement>("picker");
 const convertButton = $<HTMLButtonElement>("convert"), download = $<HTMLAnchorElement>("download");
-const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("tabs"), stage = $("stage"), panel = $("source-panel");
+const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("tabs"), stage = $("stage"), panel = $("source-panel"), studioLine = $("to-studio");
 
 /** 原稿から使うファイル。鍵は、フォルダーを含まない名前 */
 const files = new Map<string, Blob>();
@@ -155,11 +155,13 @@ async function run(): Promise<void> {
     download.textContent = `${name} をダウンロード`;
     download.hidden = false;
     showSheets(xlsx);
+    studioLine.hidden = false;
     say(warnings.length ? `変換しました。注意が ${warnings.length} 件あります。` : "変換しました。");
     notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
   } catch (e) {
     tabs.hidden = true; // 前に変換した Excel を、今の原稿の結果と見間違えないように消す
     stage.replaceChildren();
+    studioLine.hidden = true;
     for (const step of ["read", "draw", "build"] as const) if ($(`step-${step}`).dataset.state !== "done") stamp(step, "");
     if (!(e instanceof SpecError)) console.error(e);
     const text = (e as Error).message;
@@ -200,10 +202,15 @@ async function toStudio(): Promise<void> {
   if (openStudio(handoff)) return;
   takeKept();
   say("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「見本の原稿」に貼り付けてください。", true);
+  message.scrollIntoView({ block: "center" }); // リンクは、この文より下にある
 }
 
 convertButton.onclick = run;
-$("studio").onclick = () => void toStudio();
+$("studio").onclick = (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // 別のタブには渡せない。開いた Studio が、引き継げないことを伝える
+  e.preventDefault();
+  void toStudio();
+};
 $("open").onclick = () => picker.click();
 picker.onchange = async () => { await addFiles(picker.files ?? []); picker.value = ""; };
 $("sample-standard").onclick = () => loadSample("");

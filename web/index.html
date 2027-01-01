@@ -84,8 +84,6 @@
           <option value="standard">standard（標準）</option>
           <option value="mono">mono（白黒印刷用）</option>
         </select>
-        <a href="../masugrid-themes/" target="_blank" rel="noopener">見本を見る（別のタブ）</a>
-        <button type="button" class="link" id="studio">この原稿のまま Studio でテーマを作る</button>
       </div>
       <button type="button" class="button primary" id="convert" disabled>Excel に変換</button>
       <ol class="seals" aria-label="変換の進み具合">
@@ -108,6 +106,7 @@
         </figure>
       </div>
     </div>
+    <p class="to-studio" id="to-studio" hidden>テーマに修正したい箇所がありますか？<a href="../masugrid-studio/#from=playground" id="studio">Masugrid Studio で修正しましょう</a></p>
     <noscript><p class="message is-error">変換には JavaScript が必要です。</p></noscript>
   </section>
 
@@ -180,7 +179,7 @@ masugrid spec.md</pre>
 
   <section class="wrap band">
     <h2>データの取り扱い</h2>
-    <p>原稿、画像、雛形、できた Excel は、このブラウザーのメモリーの中だけで扱います。送信も保存もしないので、ページを閉じると消えます。右上のボタンで画面の明るさを変えたときは、その選択だけをこのブラウザーに残します。「この原稿のまま Studio でテーマを作る」を押したときは、原稿、テーマ、一緒に使うファイルを、引き継ぐためにこのタブの中に置きます。タブを閉じると消えますが、Studio で編集すると、原稿もドラフトとしてこのブラウザーに残ります。ほかのサイトへは送れない設定にしています。「テーマ」に出るギャラリーのテーマは、同じ GitHub Pages に置いたテーマ集から読み込みます。読み込むのは、ページを開いたときの一覧と、選んだテーマの設定だけです。このページ自体は GitHub Pages に置いているため、ページを開いたときの IP アドレスや、読み込んだテーマなどは GitHub に記録されることがあります。</p>
+    <p>原稿、画像、雛形、できた Excel は、このブラウザーのメモリーの中だけで扱います。送信も保存もしないので、ページを閉じると消えます。右上のボタンで画面の明るさを変えたときは、その選択だけをこのブラウザーに残します。「Masugrid Studio で修正しましょう」を押したときは、原稿、テーマ、一緒に使うファイルを、引き継ぐためにこのタブの中に置きます。タブを閉じると消えますが、Studio で編集すると、原稿もドラフトとしてこのブラウザーに残ります。ほかのサイトへは送れない設定にしています。「テーマ」に出るギャラリーのテーマは、同じ GitHub Pages に置いたテーマ集から読み込みます。読み込むのは、ページを開いたときの一覧と、選んだテーマの設定だけです。このページ自体は GitHub Pages に置いているため、ページを開いたときの IP アドレスや、読み込んだテーマなどは GitHub に記録されることがあります。</p>
   </section>
 </main>
 

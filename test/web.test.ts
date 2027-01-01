@@ -141,7 +141,10 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   studio = "<!doctype html><title>Studio</title><link rel=icon href=data:,>";
   const manuscript = "---\ntitle: 題\n---\n\n# 章\n\n渡す本文\n";
   await write(manuscript);
-  await page.click("#studio");
+  const offered = () => page.$eval("#to-studio", (e) => (e as HTMLElement).checkVisibility());
+  assert.equal(await offered(), true);
+  await page.focus("#studio");
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.title === "Studio");
   assert.equal(page.url(), `${origin}/masugrid-studio/#from=playground`);
   const handed = JSON.parse((await page.evaluate(() => sessionStorage.getItem("masugrid-handoff")))!) as Record<string, string>;
@@ -153,6 +156,7 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   // ギャラリーを読めないときは、その分だけが使えない
   await page.select("#theme", "gallery:gone");
   assert.match((await convert())!, /^ギャラリーのテーマを読み込めません/);
+  assert.equal(await offered(), false); // 変換した Excel があるときだけ、Studio を案内する
   gallery["index.json"] = undefined;
   await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
   assert.deepEqual(await options(), []);
