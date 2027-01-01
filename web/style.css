@@ -70,6 +70,7 @@ main a, .foot a { color: inherit; text-underline-offset: 3px; }
 
 .action { grid-area: action; display: flex; flex-wrap: wrap; align-items: center; gap: 14px var(--m); }
 .theme { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
+.theme .link { padding-inline: 0; }
 .theme select { font: 15px/1.4 var(--gothic); color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; padding: 11px 8px; max-width: 220px; }
 .seals { display: flex; list-style: none; margin: 0; padding: 0; background: var(--paper); border: 1px solid var(--line); }
 .seals li { width: 64px; text-align: center; }

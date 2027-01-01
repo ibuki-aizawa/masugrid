@@ -6,6 +6,7 @@ import { renderDiagrams } from "./diagrams.ts";
 import { xlsxName } from "./filename.ts";
 import { listThemes, loadTheme, PREFIX } from "./gallery.ts";
 import { drawSheet, readSheets } from "./preview.ts";
+import { keep, openStudio, pack, takeKept } from "./studio.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const source = $<HTMLTextAreaElement>("source"), themeSelect = $<HTMLSelectElement>("theme"), picker = $<HTMLInputElement>("picker");
@@ -191,7 +192,18 @@ async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
   }
 }
 
+/** 今の原稿とテーマを持って、Studio へ移る。戻るボタンで帰ってきたときのために、ここの様子も残す */
+async function toStudio(): Promise<void> {
+  const text = source.value, theme = themeSelect.value;
+  const handoff = await pack(text, theme, themeSelect.selectedOptions[0]?.text ?? "", async (path) => (theme.startsWith(PREFIX) && path === theme ? loadTheme(theme) : loadFile(path)));
+  await keep({ text, theme, output: outputName, files: [...files] });
+  if (openStudio(handoff)) return;
+  takeKept();
+  say("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「見本の原稿」に貼り付けてください。", true);
+}
+
 convertButton.onclick = run;
+$("studio").onclick = () => void toStudio();
 $("open").onclick = () => picker.click();
 picker.onchange = async () => { await addFiles(picker.files ?? []); picker.value = ""; };
 $("sample-standard").onclick = () => loadSample("");
@@ -212,7 +224,9 @@ async function addGallery(): Promise<void> {
     galleryGroup.append(...(await listThemes()).map(({ id, name }) => new Option(name, PREFIX + id)));
     themeSelect.append(galleryGroup);
   } catch (e) { console.warn("テーマのギャラリーを読み込めません", e); }
-  if (!wanted) return;
+  if (kept?.theme.startsWith(PREFIX)) themeSelect.value = kept.theme;
+  if (themeSelect.selectedIndex < 0) themeSelect.value = "";
+  if (!wanted || kept) return;
   await sample; // 見本を読み込むと、テーマの選択が元に戻る
   // ギャラリーの「このテーマで試す」から来たときは、そのテーマで変換した所まで見せる
   const value = PREFIX + wanted;
@@ -223,6 +237,17 @@ async function addGallery(): Promise<void> {
 }
 
 convertButton.disabled = false;
+// Studio から戻ったときは、移る前の様子に戻す。ブラウザーがページごと残していれば、何もしなくてよい
+addEventListener("pageshow", (e) => { if (e.persisted) takeKept(); });
+const kept = takeKept();
+if (kept) {
+  source.value = kept.text;
+  outputName = kept.output;
+  for (const [name, file] of kept.files) files.set(name, file);
+  showFiles();
+  if (!kept.theme.startsWith(PREFIX)) themeSelect.value = kept.theme;
+  if (themeSelect.selectedIndex < 0) themeSelect.value = "";
+}
 // 戻るボタンで開き直したときは、ブラウザーが残した原稿を消さない
-const sample = source.value ? undefined : loadSample("");
+const sample = kept || source.value ? undefined : loadSample("");
 void addGallery();

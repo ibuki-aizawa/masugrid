@@ -169,7 +169,7 @@ const mono: Json = {
 
 export const builtinThemes: Record<string, Json> = { standard, mono };
 
-function merge(base: Json, over: Json): Json {
+export function merge(base: Json, over: Json): Json {
   const out: Json = { ...base };
   for (const [k, v] of Object.entries(over)) out[k] = isMap(v) && isMap(base[k]) ? merge(base[k] as Json, v) : v;
   return out;

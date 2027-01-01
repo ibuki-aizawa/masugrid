@@ -31,13 +31,14 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
     "index.json": JSON.stringify({ format: 1, themes: [{ id: "red", name: "赤い見出し" }, { id: "../bad", name: "通さない" }, { id: "gone", name: "消えたテーマ" }] }),
     "themes/red/theme.yaml": "name: 赤い見出し\nheadings:\n  h1: { color: C00000, fill: FFEEEE }\n",
   };
+  let studio: string | undefined;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://x").pathname;
     const path = url.replace(/^\/masugrid\//, "").replace(/^$/, "index.html");
-    const data = url.startsWith("/masugrid-themes/")
+    const data = url === "/masugrid-studio/" ? studio : url.startsWith("/masugrid-themes/")
       ? gallery[url.slice("/masugrid-themes/".length)]
       : await readFile(join("web/dist", normalize(`/${path}`))).catch(() => undefined);
-    res.writeHead(data ? 200 : 404, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" }).end(data);
+    res.writeHead(data ? 200 : 404, { "content-type": TYPES[url.endsWith("/") ? ".html" : extname(path)] ?? "application/octet-stream" }).end(data);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => server.close());
@@ -135,6 +136,19 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   await page.waitForFunction(() => document.getElementById("message")!.textContent === "変換しました。");
   assert.equal(await page.$eval("#theme", (e) => (e as HTMLSelectElement).value), "gallery:red");
   assert.deepEqual({ outside, errors }, { outside: [], errors: [] });
+
+  // Studio には原稿とテーマをこのタブの中だけで渡し、戻ると原稿とテーマが残っている
+  studio = "<!doctype html><title>Studio</title><link rel=icon href=data:,>";
+  const manuscript = "---\ntitle: 題\n---\n\n# 章\n\n渡す本文\n";
+  await write(manuscript);
+  await page.click("#studio");
+  await page.waitForFunction(() => document.title === "Studio");
+  assert.equal(page.url(), `${origin}/masugrid-studio/#from=playground`);
+  const handed = JSON.parse((await page.evaluate(() => sessionStorage.getItem("masugrid-handoff")))!) as Record<string, string>;
+  assert.deepEqual([handed.version, handed.text, handed.name, JSON.parse(handed.theme!).headings.h1.color, handed.notes], [1, manuscript, "赤い見出し", "C00000", []]);
+  await page.goBack({ waitUntil: "networkidle0" });
+  assert.deepEqual(await page.evaluate(() => [(document.getElementById("source") as HTMLTextAreaElement).value, (document.getElementById("theme") as HTMLSelectElement).value, history.state]), [manuscript, "gallery:red", null]);
+  outside.length = 0; // Studio のページを開いた分
 
   // ギャラリーを読めないときは、その分だけが使えない
   await page.select("#theme", "gallery:gone");
