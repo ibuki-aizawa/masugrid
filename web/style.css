@@ -51,7 +51,8 @@ main a, .foot a { color: inherit; text-underline-offset: 3px; }
 #source-panel { grid-area: source; }
 #source-panel.is-over { outline: 3px dashed var(--seal); outline-offset: -8px; }
 .result { grid-area: result; }
-.to-studio { grid-column: -2; } /* 変換した Excel の枠と同じ列の、すぐ下 */
+.to-studio { grid-column: -2; text-align: right; } /* 変換した Excel の枠と同じ列の、すぐ下。右端をそろえる */
+.to-studio a { display: inline-block; } /* 狭い画面では、リンクの前で折り返す */
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--m); min-height: 44px; padding: 4px 14px; background: var(--head); border-bottom: 1px solid var(--line); }
 .panel-head h2 { font-size: 15px; }
 .samples { font-size: 13px; }
