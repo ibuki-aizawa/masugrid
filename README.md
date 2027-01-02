@@ -11,10 +11,10 @@ Masugrid converts specifications written in Markdown, Mermaid diagrams included,
 
 Keep your specs as Markdown in Git, and turn them into Excel only when you hand them over.
 
-Masugrid takes the Excel formatting off your hands, so that every developer can focus on their real work ([our mission](https://ibuki-aizawa.github.io/masugrid-docs/mission.html), in Japanese).
+Masugrid takes the Excel formatting off your hands, so that every developer can focus on their real work ([our mission](https://ibuki-aizawa.github.io/masugrid-docs/en/mission.html)).
 
 - **Try it:** the [Playground](https://ibuki-aizawa.github.io/masugrid/) runs entirely in your browser and never uploads your document.
-- **Learn more:** [Masugrid Docs](https://ibuki-aizawa.github.io/masugrid-docs/) (in Japanese)
+- **Learn more:** [Masugrid Docs](https://ibuki-aizawa.github.io/masugrid-docs/en/)
 
 > Masugrid is a prototype under development. Check the print preview in Excel before you submit a workbook. The configuration format may still change.
 
@@ -31,7 +31,7 @@ masugrid spec.md
 
 This creates `spec.xlsx` next to `spec.md`. `--allow-scripts=puppeteer` also installs the Chrome that draws Mermaid diagrams.
 
-On Windows, you can also use the [standalone exe](https://ibuki-aizawa.github.io/masugrid-docs/getting-started.html#windows) without Node.js.
+On Windows, you can also use the [standalone exe](https://ibuki-aizawa.github.io/masugrid-docs/en/getting-started.html#windows) without Node.js.
 
 ## Features
 
@@ -39,8 +39,8 @@ On Windows, you can also use the [standalone exe](https://ibuki-aizawa.github.io
 - Creates a cover page with approval stamp boxes, a revision history, and a table of contents with page numbers
 - Embeds Mermaid diagrams and images, and numbers and cross-references figures and tables
 - Sets up printing: fits the page width and breaks pages without splitting figures or table rows
-- Lets you change the design with a [YAML theme](https://ibuki-aizawa.github.io/masugrid-docs/themes.html), or reuse a client's own [Excel template](https://ibuki-aizawa.github.io/masugrid-docs/excel-template.html)
-- Imports [automated test results](https://ibuki-aizawa.github.io/masugrid-docs/automated-tests.html) (CTRF) and runs on [GitHub Actions](https://ibuki-aizawa.github.io/masugrid-docs/github-actions.html)
+- Lets you change the design with a [YAML theme](https://ibuki-aizawa.github.io/masugrid-docs/en/themes.html), or reuse a client's own [Excel template](https://ibuki-aizawa.github.io/masugrid-docs/en/excel-template.html)
+- Imports [automated test results](https://ibuki-aizawa.github.io/masugrid-docs/en/automated-tests.html) (CTRF) and runs on [GitHub Actions](https://ibuki-aizawa.github.io/masugrid-docs/en/github-actions.html)
 
 ## Example
 
@@ -70,7 +70,7 @@ flowchart LR
 ```
 ````
 
-Captions and references use the Japanese words 表 (table) and 図 (figure). Labels that Masugrid adds, such as the table of contents heading, are also in Japanese by default, and you can change them in the theme. See [all supported syntax](https://ibuki-aizawa.github.io/masugrid-docs/syntax.html) (in Japanese).
+Captions and references use the Japanese words 表 (table) and 図 (figure). Labels that Masugrid adds, such as the table of contents heading, are also in Japanese by default. You can [change most of them to English](https://ibuki-aizawa.github.io/masugrid-docs/en/themes.html#english) in the theme. See [all supported syntax](https://ibuki-aizawa.github.io/masugrid-docs/en/syntax.html).
 
 ## Related projects
 
