@@ -7,12 +7,13 @@ import { drawCover } from "./cover.ts";
 import { fillCtrf, loadCtrf } from "./ctrf.ts";
 import { SpecError } from "./error.ts";
 import { Grid, type Rect } from "./grid.ts";
-import { parseSpec, type Doc } from "./parse.ts";
+import { FIELDS, parseSpec, type Doc } from "./parse.ts";
 import { insertOf, type Part } from "./section.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
 import { readTable, type Area } from "./table.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
 import { merge, RESERVED, resolveTheme, SECTION_PARTS, type LoadFile, type Theme } from "./theme.ts";
+import { checkVersion } from "./version.ts";
 import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
 
 export interface DiagramSource { code: string; line: number }
@@ -28,6 +29,8 @@ export interface ConvertOptions {
   /** Mermaid を PNG にする。渡された順に、同じ数だけ返す */
   renderDiagrams?: (sources: DiagramSource[], theme: Theme["mermaid"]) => Promise<Diagram[]>;
   onWarning?: (message: string) => void;
+  /** front matter の masugrid: に書かれた版が合わないとき、止めるか(stop)、注意だけにするか(warn)。省略すると止める */
+  versionMismatch?: "stop" | "warn";
 }
 
 // 用紙の大きさ(インチ、縦置き)。番号は Excel の paperSize
@@ -111,6 +114,8 @@ class Renderer {
   #font: Style["font"];
   #listDepth = 0;
   #missing = new Set<string>();
+  /** 差し込みに使った、variables の外に書かれた項目 */
+  #loose = new Set<string>();
 
   constructor(doc: Doc, theme: Theme, template: Template | undefined, pictures: Map<RootContent, Picture | string>, warn: (m: string) => void) {
     this.doc = doc;
@@ -315,8 +320,9 @@ class Renderer {
       const value = extra[key] ?? this.doc.fields[key];
       if (value === undefined && !FIELDS.has(key) && !this.#missing.has(key)) {
         this.#missing.add(key);
-        this.warn(`{{${key}}} に入れる値が front matter にありません。空にしました`);
+        this.warn(`{{${key}}} に入れる文字が front matter の variables にありません。空にしました`);
       }
+      if (!(key in extra) && this.doc.loose.has(key)) this.#loose.add(key);
       return key in extra ? value! : escape(value ?? "");
     });
   }
@@ -888,12 +894,16 @@ class Renderer {
     for (const { grid, to, ...area } of this.references) if (to.grid) grid.links.push({ ...area, location: this.location(to.grid, to.row) });
 
     const c = this.coverSheet;
-    return writeXlsx(all.map((g) => {
+    const data = writeXlsx(all.map((g) => {
       if (g === cover) return g.data(first.get(g)!, this.barOf(theme.cover.header, this.raw(c?.header), "header"), this.barOf(theme.cover.footer, this.raw(c?.footer), "footer"));
       const { frame, bars } = this.grounds.get(g)!;
       if (frame) this.sides(g, frame);
       return g.data(first.get(g)!, bars.header, bars.footer);
     }), { font: { name: theme.text.font, size: theme.text.size, color: theme.text.color }, title: [doc.title, doc.subtitle].filter(Boolean).join(" "), author: doc.author });
+    // ヘッダーとフッターの差し込みまで終わってから、まとめて伝える
+    if (this.#loose.size) this.warn(`front matter の直下に書いた ${[...this.#loose].join("、")} を差し込みに使うのは非推奨で、次のメジャーバージョンで使えなくなります。variables の中に移してください`);
+    if (doc.misplaced.length) this.warn(`front matter の variables に書いた ${doc.misplaced.join("、")} は使いません。variables の外に書いてください`);
+    return data;
   }
 
   /** 雛形のページ枠の左右と下の線を、本文のすべてのページに引く */
@@ -919,9 +929,6 @@ const titleOf = (nodes: RootContent[]): Heading | undefined => {
   const n = nodes.find((n) => n.type !== "definition" && !isComment(n));
   return n?.type === "heading" ? n : undefined;
 };
-
-/** front matter に決まった意味がある項目。書かれていなくても注意は出さない */
-const FIELDS = new Set(["title", "subtitle", "client", "author", "version", "date", "document_id"]);
 
 const amp = (v: string) => v.replaceAll("&", "&&");
 
@@ -996,7 +1003,7 @@ async function loadImage(node: Image, load: LoadFile): Promise<Picture | string>
 export async function convert(markdown: string, options: ConvertOptions = {}): Promise<Uint8Array> {
   const warn = options.onWarning ?? (() => {});
   const load: LoadFile = options.loadFile ?? (async (path) => { throw new SpecError(`ファイルを読む方法が渡されていません: ${path}`); });
-  const doc = parseSpec(markdown);
+  const doc = parseSpec(markdown, (said) => checkVersion(said, options.versionMismatch === "warn" ? warn : undefined));
   const theme = await resolveTheme(options.theme ?? doc.theme, load);
   let template: Template | undefined;
   if (theme.excelTemplate) {

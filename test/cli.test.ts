@@ -25,6 +25,14 @@ test("誤りは、説明だけを出して 1 で終わる", async () => {
     assert.doesNotMatch(r.err, /\n\s+at /);
   }
 });
+test("原稿の masugrid の版が合わなければ、Excel を作らずに 1 で終わる", async () => {
+  const md = join(await mkdtemp(join(tmpdir(), "spec-")), "a.md");
+  await writeFile(md, '---\nmasugrid: "99.1"\n---\n\n# 章\n\nx');
+  const r = await exec(md);
+  assert.deepEqual([r.code, r.out], [1, ""]);
+  assert.match(r.err, /^この原稿は Masugrid 99\.1 向けです.*\nnpx masugrid@99\.1 を使うと/);
+  await assert.rejects(readFile(md.replace(".md", ".xlsx")), { code: "ENOENT" });
+});
 test("Mermaid の書き間違いは、行番号つきで止まる", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "spec-"));
   await writeFile(join(dir, "a.md"), "# 章\n\n```mermaid\nflowchart LR\n A --> \n```\n");

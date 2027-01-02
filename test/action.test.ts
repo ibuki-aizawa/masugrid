@@ -49,6 +49,12 @@ test("action は、1つ失敗しても残りを変換し、最後に失敗で終
   assert.match(r.out, /^::error file=a%2Cb\.md,line=3::3 行目の画像を読めません: nai%250A/m);
   assert.match(r.out, /^::warning file=b\.md,line=3::/m);
 });
+test("action は、版が合わない原稿だけを失敗にし、版の決め方も伝える", async () => {
+  const { root } = await workspace({ "a.md": '---\nmasugrid: "99.1"\n---\n\n# 章\n', "b.md": "# 章\n\nx\n" });
+  const r = await act(root, { MASUGRID_FILES: "*.md" });
+  assert.deepEqual([r.code, r.made], [1, ["masugrid-out/b.xlsx"]]);
+  assert.match(r.out, /^::error file=a\.md::この原稿は Masugrid 99\.1 向けです.*npx masugrid@99\.1 .*v99\.1\.0 のようなタグ/m);
+});
 test("action は、当てはまる Markdown がなければ失敗する", async () => {
   const { root } = await workspace({ "a.md": "# 章" });
   for (const files of ["", "docs/*.md", "a.md\ndocs/*.md"]) {

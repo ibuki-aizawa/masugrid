@@ -100,6 +100,15 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   await write("# 章\n\n```mermaid\nflowchart LR\n A --> \n```\n");
   assert.match((await convert())!, /^3 行目の Mermaid を図にできません/);
 
+  // 版は選べないので、合わない原稿でも変換し、注意だけを出す。ほかの誤りで止まったときも、注意は残す
+  const said = () => page.$$eval("#notes li", (list) => list.map((e) => e.textContent));
+  await write('---\nmasugrid: "99.1"\n---\n\n# 章\n\n本文\n');
+  assert.equal(await convert(), "変換しました。注意が 1 件あります。");
+  assert.match((await said())[0]!, /^この原稿は Masugrid 99\.1 向けです.*npx masugrid@99\.1/);
+  await write('---\nmasugrid: "99.1"\n---\n\n<section class="x">\n\n# 章\n');
+  assert.doesNotMatch((await convert())!, /^変換しました/);
+  assert.equal((await said()).length, 1);
+
   // 「# 文書名」の書き方でも文書名を使い、文書名がなければ原稿の出どころの名前にする
   await write("# 画面/帳票 設計書\n\n## 章\n\n本文\n");
   assert.equal(await convert(), "変換しました。");

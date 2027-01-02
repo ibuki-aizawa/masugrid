@@ -5,5 +5,5 @@
     "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "rewriteRelativeImportExtensions": true, "skipLibCheck": true, "noEmit": true
   },
-  "include": ["src", "action", "test"]
+  "include": ["src", "action", "scripts", "test"]
 }

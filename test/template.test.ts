@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { find, run, texts } from "./helper.ts";
 
 const theme = { excelTemplate: "customer.xlsx" };
-const MD = "---\ntitle: 架空 & システム\nversion: 1.10\nproject_code: PJ-7\n---\n\n# はじめに\n\n";
+const MD = "---\ntitle: 架空 & システム\nversion: 1.10\nvariables:\n  project_code: PJ-7\n---\n\n# はじめに\n\n";
 
 test("雛形の表紙を、列幅、行の高さ、結合、書式、画像ごと写し、差し込みを埋める", async () => {
   const r = await run(`${MD}本文`, { theme });
@@ -42,7 +42,7 @@ test("ページ枠のあるシートも横1ページに合わせ、最後の改�
 });
 test("front matter にない差し込みは空にして、一度だけ注意を出す", async () => {
   const r = await run("# 章\n\nx", { theme });
-  assert.deepEqual(r.warnings, ["{{project_code}} に入れる値が front matter にありません。空にしました"]);
+  assert.deepEqual(r.warnings, ["{{project_code}} に入れる文字が front matter の variables にありません。空にしました"]);
 });
 test("使えない雛形は、理由を出して止まる", async () => {
   await assert.rejects(run("x", { theme: { excelTemplate: "nai.xlsx" } }), /雛形を読めません/);

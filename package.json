@@ -45,6 +45,7 @@
     "build:web": "node web/build.mjs",
     "prepack": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && npm run build",
     "release": "npm run prepack && npm publish",
+    "version": "node scripts/version.ts && git add src/version.ts",
     "check": "tsc -p tsconfig.json && tsc -p web",
     "test": "node --test 'test/*.test.ts'"
   },

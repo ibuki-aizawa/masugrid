@@ -144,7 +144,6 @@ async function run(): Promise<void> {
   try {
     await new Promise((r) => setTimeout(r)); // 押したことが画面に出てから始める
     const text = source.value, theme = themeSelect.value;
-    const name = xlsxName(parseSpec(text).title) ?? outputName;
     const fromGallery = theme.startsWith(PREFIX) ? await loadTheme(theme) : undefined;
     const xlsx = await convert(text, {
       theme: theme || undefined,
@@ -154,7 +153,9 @@ async function run(): Promise<void> {
         return renderDiagrams(sources, theme, (done, total) => stamp("draw", done === total ? "done" : "now", `${done}/${total}`));
       },
       onWarning: (m) => warnings.push(m),
+      versionMismatch: "warn", // ここでは版を選べない
     });
+    const name = xlsxName(parseSpec(text).title) ?? outputName;
     for (const step of ["read", "draw", "build"] as const) stamp(step, "done");
     if (download.href) URL.revokeObjectURL(download.href);
     download.href = URL.createObjectURL(new Blob([xlsx as Uint8Array<ArrayBuffer>], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
@@ -164,7 +165,6 @@ async function run(): Promise<void> {
     showSheets(xlsx);
     studioLine.hidden = false;
     say(warnings.length ? `変換しました。注意が ${warnings.length} 件あります。` : "変換しました。");
-    notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
   } catch (e) {
     tabs.hidden = true; // 前に変換した Excel を、今の原稿の結果と見間違えないように消す
     stage.replaceChildren();
@@ -174,6 +174,8 @@ async function run(): Promise<void> {
     const text = (e as Error).message;
     say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$/.test(text) ? `${text}\n「ファイルを開く」から、このファイルも選んでください。` : text, true);
   } finally {
+    // 失敗の原因が版の違いのこともあるので、失敗したときも出す
+    notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
     convertButton.disabled = false;
   }
 }

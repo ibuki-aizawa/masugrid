@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { builtinThemes, SpecError } from "../src/index.ts";
+import { builtinThemes, SpecError, VersionError } from "../src/index.ts";
 import { convertFile, insideRoot } from "../src/node.ts";
 
 const env = process.env;
@@ -19,6 +19,8 @@ function annotate(kind: "warning" | "error", message: string, file?: string) {
   const at = file === undefined ? "" : ` file=${text(file).replaceAll(":", "%3A").replaceAll(",", "%2C")}${line ? `,line=${line}` : ""}`;
   console.log(`::${kind}${at}::${text(message)}`);
 }
+/** 版が合わないとき、ワークフローで版を決める書き方も添える。タグは v0.4.0 のように3つの数字 */
+const pin = (e: unknown) => e instanceof VersionError ? `\nこのワークフローで使う版を変えるには、uses: の @ の後ろを v${[...e.wanted.split("."), "0", "0"].slice(0, 3).join(".")} のようなタグにします` : "";
 const explain = (e: unknown) => e instanceof SpecError || (e as { code?: string }).code !== undefined ? (e as Error).message : String((e as Error).stack ?? e);
 
 /** 実行環境に入っている Chrome の場所。GitHub の Ubuntu、Windows、macOS には最初から入っている */
@@ -76,7 +78,7 @@ try {
       console.log(text(`${name} → ${show(output)}`));
     } catch (e) {
       // 1つ失敗しても、残りは変換する
-      annotate("error", explain(e), name);
+      annotate("error", explain(e) + pin(e), name);
       process.exitCode = 1;
     }
   }

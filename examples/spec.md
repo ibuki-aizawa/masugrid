@@ -5,9 +5,10 @@ client: 架空商事株式会社 御中
 author: サンプル開発株式会社
 version: 1.1
 date: 2026-12-30
-project_code: PJ-0042
 document_id: SMP-BD-001
 approval: [承認, 審査, 作成]
+variables:
+  project_code: PJ-0042
 ---
 
 <section class="revisions">
