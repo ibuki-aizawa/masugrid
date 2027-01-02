@@ -9,6 +9,7 @@ import { fillCtrf, loadCtrf } from "./ctrf.ts";
 import { SpecError } from "./error.ts";
 import { Grid, type Rect } from "./grid.ts";
 import { FIELDS, parseSpec, type Doc } from "./parse.ts";
+import { drawnSheets } from "./parts.ts";
 import { insertOf, type Part } from "./section.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
 import { readTable, sideHeads, type Area } from "./table.ts";
@@ -79,7 +80,10 @@ class Renderer {
   /** デフォルトの土台 */
   readonly base: Ground;
   readonly coverSheet?: TemplateSheet;
-  readonly template?: Template;
+  /** ページ枠。テーマの frames と、雛形の {{body}} のあるシート。同じ名前なら frames のほう */
+  readonly frames: TemplateSheet[];
+  /** 雛形ではなく、テーマの cover.parts と frames から作ったシート */
+  readonly drawn: Set<TemplateSheet | undefined>;
   /** シートごとの土台。ヘッダーとフッターを最後に付けるときに使う */
   readonly grounds = new Map<Grid, Ground>();
   fixed: boolean;
@@ -124,16 +128,15 @@ class Renderer {
     this.warn = warn;
     this.pictures = pictures;
     this.fixed = isFixedPitch(theme.text.font);
-    this.template = template;
-    if (template) {
-      this.coverSheet = template.sheets.find((s) => s.name === theme.labels.cover);
-      // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になり、残りがなければデフォルトの枠はない
-      const claimed = new Set(Object.values(theme.sections).map((x) => x.frame));
-      const sheets = template.sheets.filter((s) => markerOf(s));
-      const body = sheets.find((s) => !claimed.has(s.name));
-      if (!this.coverSheet && !body) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
-      this.base = this.groundOf(body);
-    } else this.base = this.groundOf();
+    const own = drawnSheets(theme), sheets = (template?.sheets ?? []).filter((s) => markerOf(s) && !own.frames.some((f) => f.name === s.name));
+    this.drawn = new Set([own.cover, ...own.frames]);
+    this.frames = [...own.frames, ...sheets];
+    this.coverSheet = own.cover ?? template?.sheets.find((s) => s.name === theme.labels.cover);
+    // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になり、残りがなければデフォルトの枠はない
+    const claimed = new Set(Object.values(theme.sections).map((x) => x.frame));
+    const body = own.frames.find((s) => s.name === "default") ?? sheets.find((s) => !claimed.has(s.name));
+    if (template && !this.coverSheet && !body) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
+    this.base = this.groundOf(body);
     this.ground = this.base;
 
     const isTop = (n: RootContent): n is Heading => n.type === "heading" && n.depth === 1;
@@ -175,7 +178,7 @@ class Renderer {
         gridlines: s.gridlines, orientation: s.orientation, paper: PAPER[s.paper] ? s.paper : 9, margins: s.margins ?? page.margins,
       };
     }
-    const bars = s ? { header: this.raw(s.header), footer: this.raw(s.footer) } : { header: this.bar(theme.header), footer: this.bar(theme.footer) };
+    const bars = s && !this.drawn.has(s) ? { header: this.raw(s.header), footer: this.raw(s.footer) } : { header: this.bar(theme.header), footer: this.bar(theme.footer) };
     return { layout, pageRows: pageRowsOf(layout), left, width, frame: s, bars };
   }
 
@@ -187,10 +190,9 @@ class Renderer {
       const layout = { ...g.layout, rowPx: undefined, titleRows: 0 };
       g = { ...g, layout, pageRows: pageRowsOf(layout), frame: undefined };
     } else if (frame && frame !== "default") {
-      const sheets = this.template?.sheets.filter((s) => markerOf(s)) ?? [];
-      const own = sheets.find((s) => s.name === frame);
+      const own = this.frames.find((s) => s.name === frame);
       if (!own) {
-        throw new SpecError(`テーマの sections.${name}.frame の「${frame}」という名前のシートが、Excel の雛形にありません。${sheets.length ? `{{body}} のあるシートは ${sheets.map((s) => `「${s.name}」`).join("、")} です` : "excelTemplate に、{{body}} と書いたセルのある雛形を指定してください"}`);
+        throw new SpecError(`テーマの sections.${name}.frame の「${frame}」という名前の枠が、テーマの frames にも、Excel の雛形にもありません。${this.frames.length ? `使える名前は ${this.frames.map((s) => `「${s.name}」`).join("、")} です` : "frames に書くか、excelTemplate に、{{body}} と書いたセルのある雛形を指定してください"}`);
       }
       g = this.#ground(own);
     }
@@ -371,7 +373,8 @@ class Renderer {
     const t = this.ground.frame;
     if (t) {
       stamp(g, t, this.layout.titleRows, (v) => this.fill(v, { sheet: unique }));
-      g.fullPages = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom !== undefined;
+      const { left, right, bottom } = this.rails(t);
+      g.fullPages = !!(bottom || (this.drawn.has(t) && (left || right)));
     }
     return g;
   }
@@ -923,18 +926,24 @@ class Renderer {
     return data;
   }
 
-  /** 雛形のページ枠の左右と下の線を、本文のすべてのページに引く */
+  /** ページ枠のまわりの線。枠の行が上にないときは、上の線もここで引く */
+  rails(t: TemplateSheet): Border {
+    const row = markerOf(t)![0], at = (r: number, c: number) => t.cells.get(`${r},${c}`)?.style.border;
+    return {
+      left: at(row, 0)?.left, right: at(row, t.colPx.length - 1)?.right, bottom: at(t.rowPx.length - 1, 0)?.bottom,
+      top: row === 0 && this.drawn.has(t) ? at(0, 0)?.top : undefined,
+    };
+  }
+
+  /** ページ枠のまわりの線を、本文のすべてのページに引く */
   sides(g: Grid, t: TemplateSheet): void {
-    const { titleRows, columns } = this.grounds.get(g)!.layout;
-    const left = t.cells.get(`${titleRows},0`)?.style.border?.left;
-    const right = t.cells.get(`${titleRows},${columns - 1}`)?.style.border?.right;
-    const bottom = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom;
-    if (!left && !right && !bottom) return;
+    const { titleRows, columns } = this.grounds.get(g)!.layout, border = this.rails(t);
+    if (!Object.values(border).some(Boolean)) return;
     const starts = [titleRows, ...g.breaks];
     g.fillPage();
     starts.forEach((start, i) => {
       const end = starts[i + 1] ?? g.row;
-      g.frame({ row: start, col: 0, rows: end - start, cols: columns }, { border: { left, right, bottom } });
+      g.frame({ row: start, col: 0, rows: end - start, cols: columns }, { border });
     });
   }
 
@@ -965,7 +974,7 @@ function pageRowsOf(layout: Layout): number {
   const scale = Math.min(1, ((pw - m.left - m.right) * 96) / (layout.columns * layout.cellW));
   if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
   const rows = Math.floor(((ph - m.top - m.bottom) * 96 / scale * SAFE_HEIGHT - total(layout.rowPx ?? [])) / layout.cellH);
-  if (rows < 20) throw new SpecError(`1ページに本文が ${rows} 行しか入りません。余白か、雛形の {{body}} より上の行を減らしてください`);
+  if (rows < 20) throw new SpecError(`1ページに本文が ${rows} 行しか入りません。余白か、ページ枠の、本文より上の行を減らしてください`);
   return rows;
 }
 

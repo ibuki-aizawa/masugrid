@@ -2,6 +2,7 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { SpecError } from "./error.ts";
+import { problemsOf } from "./parts.ts";
 
 const color = z.string().regex(/^[0-9A-Fa-f]{6}$/, "色は 1F4E79 のような6桁で書いてください").transform((s) => s.toUpperCase());
 const line = z.enum(["hair", "dotted", "thin", "medium", "thick", "double"]);
@@ -55,6 +56,49 @@ const bar = z.strictObject({ left: z.string().default(""), center: z.string().de
 /** セクションや表紙のヘッダーとフッター。default はデフォルトと同じもの、false はなし */
 const ownBar = z.union([z.literal("default"), z.literal(false), bar], { error: "default、false、または left と center と right で書いてください" });
 
+const cells = (min: number, max: number) => z.number().int().min(min).max(max);
+/** 図形の位置。マスの途中にも置ける */
+const spot = z.number().min(0).max(200);
+/** 表紙やページ枠に置くもの。box は文字や塗りや罫線、path は線、circle は丸。組み合わせと位置は、読んだあとで parts.ts が確かめる */
+const partShape = z.strictObject({
+  box: z.array(cells(0, 200)).length(4, "[左, 上, 幅, 高さ] の4つの数で書いてください").describe("文字、塗り、罫線を置く範囲。[左, 上, 幅, 高さ] をマスの数で書く。左上のマスは 0, 0"),
+  text: z.union([z.string(), z.array(z.string()).min(1)]).describe("文字。{{title}} などの差し込みを使える。リストにすると、step の分だけずらして1つずつ置く"),
+  label: z.union([z.string(), z.array(z.string()).min(1)]).describe("範囲の上の1マスに置く、小さな見出し。文字は残りのマスに入る。リストの書き方は text と同じ"),
+  font: z.string().min(1).describe("フォント"),
+  size: z.number().min(6).max(96).describe("文字の大きさ(pt)"),
+  bold: z.boolean().describe("太字にする"),
+  color: color.describe("文字の色。dots、path、circle では、その色"),
+  align: z.enum(["left", "center", "right"]).describe("文字の横の位置。省くと left"),
+  valign: z.enum(["top", "center", "bottom"]).describe("文字の縦の位置。省くと center"),
+  indent: cells(0, 20).describe("文字の字下げ"),
+  vertical: z.boolean().describe("縦書きにする"),
+  fill: color.describe("塗りの色。下にあるものは、罫線も含めて隠れる。circle では、丸の中の色"),
+  line: line.describe("罫線の種類。範囲のまわりに引く"),
+  lineColor: color.describe("罫線の色"),
+  edges: z.array(z.enum(["left", "right", "top", "bottom", "inner"])).min(1).describe("罫線を引く辺。省くと4辺。inner は、repeat や step で並べたときの、となりとの間だけ"),
+  repeat: z.array(cells(1, 200)).length(2, "[横の数, 縦の数] で書いてください").describe("並べて繰り返す数。[横の数, 縦の数]。step を省くと、すき間なく並べる"),
+  step: z.array(z.number().min(-200).max(200)).length(2, "[横, 縦] で書いてください").describe("1つごとにずらすマスの数。[横, 縦]"),
+  count: cells(1, 200).describe("step の分だけずらして置く数"),
+  dots: z.string().min(1).describe("ドット絵。| のあとに、塗る所を #、空ける所を . か空白で書く。範囲いっぱいに広げる"),
+  path: z.array(z.array(spot).length(2, "[横, 縦] で書いてください")).min(2).max(50).describe("線が通る点。[[横, 縦], ...] をマスの数で書く。1.5 のように、マスの途中にも置ける"),
+  circle: z.array(spot).length(3, "[中心の横, 中心の縦, 半径] で書いてください").describe("丸。[中心の横, 中心の縦, 半径] をマスの数で書く"),
+  width: z.number().min(1).max(200).describe("path と circle の線の太さ(px)。省くと 2"),
+  round: z.number().min(0).max(100).describe("path の曲がり角の丸み。半径をマスの数で書く"),
+}).partial();
+const partStyle = z.strictObject({
+  font: partShape.shape.font, size: partShape.shape.size, color: partShape.shape.color, lineColor: partShape.shape.lineColor,
+  label: z.strictObject({ font: partShape.shape.font, size: partShape.shape.size, color: partShape.shape.color, bold: partShape.shape.bold }).partial().describe("label の文字。省いた項目は、大きさが2つ下になるほかは、文字と同じ"),
+}).partial();
+const STYLE = "parts の項目を省いたときの値。ここにも書いていない項目は、text と同じになる";
+const frame = z.strictObject({
+  body: z.array(cells(0, 200)).length(3, "[左, 上, 幅] の3つの数で書いてください").describe("本文を置く所。[左, 上, 幅] をマスの数で書く。上の数だけの行が、ページごとに繰り返す枠になる"),
+  line: line.optional().describe("ページのまわりに引く線の種類。用紙の下端まで続く"),
+  lineColor: color.optional().describe("ページのまわりの線の色"),
+  edges: z.array(z.enum(["left", "right", "top", "bottom"])).min(1).optional().describe("ページのまわりの線を引く辺。省くと4辺"),
+  style: partStyle.optional().describe(STYLE),
+  parts: z.array(partShape).max(300).default([]).describe("枠に置くもの。書いた順に重ねる。書き方は cover.parts と同じ"),
+});
+
 const section = z.strictObject({
   title: z.string().min(1).nullable().describe("ページの上に置く題。セクションの先頭に見出しを書くと、その文字になる。なしは null"),
   numbering: z.boolean().describe("見出し番号。省くと文書と同じ"),
@@ -76,7 +120,7 @@ const section = z.strictObject({
   header: ownBar.describe("このセクションのヘッダー。省くとデフォルトを継承する。false でなし"),
   footer: ownBar.describe("このセクションのフッター。書き方は header と同じ"),
   frame: z.union([z.literal("default"), z.literal(false), z.string().min(1)])
-    .describe("雛形のページ枠。省くとデフォルトを継承する。false で枠なし。雛形のほかのシートの名前を書くと、その枠になる"),
+    .describe("ページ枠。省くとデフォルトを継承する。false で枠なし。frames に書いた名前か、雛形のほかのシートの名前を書くと、その枠になる"),
 }).partial();
 /** セクションごとに変えられる、テーマの項目 */
 export const SECTION_PARTS = ["text", "headings", "titles", "table", "list", "code", "quote"] as const;
@@ -128,6 +172,10 @@ export const themeSchema = z.strictObject({
     line: line.nullable(), lineColor: color,
     fill: color.describe("band の帯と side の柱の色"), accent: color.describe("帯や柱に添える色"),
     approval: z.array(z.string().min(1)).max(6).describe("原稿に approval がないときの、押印欄の見出し"),
+    parts: z.array(partShape).min(1).max(300).nullable().describe("表紙に置くもの。書いた順に重ねる。書くと、layout や雛形の表紙の代わりになる。null なら使わない"),
+    size: z.array(cells(1, 200)).length(2, "[横, 縦] の2つの数で書いてください").nullable().describe("parts で作る表紙の大きさ。[横, 縦] のマスの数。1ページに収まるように印刷する。A4 の縦は [40, 57]、横は [60, 40] が目安。parts を書くときは必ず書く"),
+    margins: z.strictObject({ left: inches, right: inches, top: inches, bottom: inches }).partial().nullable().describe("parts で作る表紙の余白(インチ)。書いていない辺は page.margins と同じ"),
+    style: partStyle.nullable().describe(STYLE),
     header: ownBar.nullable().describe("表紙のヘッダー。default でデフォルトと同じ。null なら雛形の表紙のまま。雛形がなければ付けない"),
     footer: ownBar.nullable().describe("表紙のフッター。書き方は header と同じ"),
   }),
@@ -148,6 +196,7 @@ export const themeSchema = z.strictObject({
   footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
   sections: z.record(z.string(), section).describe("原稿の <section class=\"名前\"> ごとの見た目。キーは class に書いた名前"),
   blocks: z.record(z.string(), block).describe("原稿の <div class=\"名前\"> で囲んだ部分の見た目。キーは class に書いた名前"),
+  frames: z.record(z.string().min(1), frame).describe("ページ枠。default がデフォルトの枠で、ほかの名前のものは、sections の frame から使う。同じ名前の雛形の枠より優先する"),
   excelTemplate: z.string().nullable().describe("表紙とページ枠の雛形にする xlsx。このテーマのファイルから見た相対パス"),
 });
 const checkedSchema = themeSchema.superRefine((t, c) => {
@@ -157,8 +206,11 @@ const checkedSchema = themeSchema.superRefine((t, c) => {
   check(t.text.size, ["text", "size"]);
   for (const [name, s] of Object.entries(t.sections)) check(s.text?.size, ["sections", name, "text", "size"]);
   for (const [name, b] of Object.entries(t.blocks)) check(b.text?.size, ["blocks", name, "text", "size"]);
+  for (const { path, message } of problemsOf(t)) c.addIssue({ code: "custom", path, message });
 });
 export type Theme = z.infer<typeof themeSchema>;
+export type ThemePart = z.infer<typeof partShape>;
+export type PartStyle = z.infer<typeof partStyle>;
 
 const h = (size: number, color: string, line: "medium" | "thin" | null, rows: number) =>
   ({ size, bold: true, color, fill: null, line, lineColor: color, rows, barColor: null, indent: 0 });
@@ -189,7 +241,7 @@ const standard: Theme = {
   list: { bullets: ["・"] },
   cover: {
     layout: "center", titleSize: 24, subtitleSize: 18, titleColor: "000000", subtitleColor: "000000",
-    line: "medium", lineColor: "1F4E79", fill: "1F4E79", accent: "5B9BD5", approval: [], header: null, footer: null,
+    line: "medium", lineColor: "1F4E79", fill: "1F4E79", accent: "5B9BD5", approval: [], parts: null, size: null, margins: null, style: null, header: null, footer: null,
   },
   mermaid: { theme: "neutral", variables: {} },
   labels: {
@@ -202,14 +254,19 @@ const standard: Theme = {
   footer: { left: "", center: "{{page}}", right: "" },
   sections: {},
   blocks: {},
+  frames: {},
   excelTemplate: null,
 };
 
 type Json = Record<string, unknown>;
 const isMap = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** 1 や true と書いても、そのまま文字として出す項目 */
+const LETTERS = new Set(["text", "label", "dots"]);
+
 /** failsafe で文字列として読んだ値を、テーマの型に戻す。色の 000000 や 1E4079 は、数に化けないよう文字列のまま残す */
 export function coerce(v: unknown, key = ""): unknown {
+  if (LETTERS.has(key) && (typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string")))) return v;
   if (Array.isArray(v)) return v.map((x) => coerce(x));
   if (isMap(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, coerce(x, k)]));
   const isColor = /color|fill/i.test(key);
