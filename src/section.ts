@@ -6,16 +6,27 @@ import { SpecError } from "./error.ts";
 /** 続けて描く部分。name があれば、その名前のセクション */
 export interface Part { name?: string; line: number; nodes: RootContent[] }
 
-const TAG = /<section(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'>])*)>|<\/section\s*>/gi;
+const TAG = tagOf("section");
 const HAS_TAG = /<\/?section(?=[\s/>]|$)/i;
 /** 段落が {{ 名前 }} だけなら、その名前。自動で作る中身を差し込む場所になる */
 export const insertOf = (n: RootContent): string | undefined => n.type === "paragraph" ? INSERT.exec(toString(n).trim())?.[1] : undefined;
 const INSERT = /^\{\{\s*([\w.-]+)\s*\}\}$/;
 
-/** class に書いた名前。class がなければ undefined */
-function nameOf(attributes: string, line: number): string | undefined {
+/** 開始タグと終了タグ。開始タグのときだけ、1つめの組に属性が入る */
+export function tagOf(name: string): RegExp { return new RegExp(`<${name}(?=[\\s/>])((?:"[^"]*"|'[^']*'|[^"'>])*)>|</${name}\\s*>`, "gi"); }
+
+/** HTML の文字から、コメントを除く。行の番号が変わらないように、改行は残す */
+export const uncomment = (html: string) => html.replace(/<!--[^]*?(?:-->|$)/g, (c) => c.replace(/[^\n]/g, ""));
+
+/** class に書いた名前 */
+export function classesOf(attributes: string): string[] {
   const m = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attributes);
-  const names = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").split(/\s+/).filter(Boolean);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").split(/\s+/).filter(Boolean);
+}
+
+/** セクションの名前。class がなければ undefined */
+function nameOf(attributes: string, line: number): string | undefined {
+  const names = classesOf(attributes);
   if (names.length > 1) throw new SpecError(`${line} 行目: <section> の class に書ける名前は1つです: ${names.join("、")}`);
   return names[0];
 }
@@ -30,8 +41,7 @@ export function splitSections(body: RootContent[]): Part[] {
   const add = (n: RootContent) => { parts.at(-1)!.nodes.push(n); };
 
   for (const n of body) {
-    // コメントの中のタグは数えない。行の番号が変わらないように、改行は残す
-    const value = n.type === "html" ? n.value.replace(/<!--[^]*?(?:-->|$)/g, (c) => c.replace(/[^\n]/g, "")) : "";
+    const value = n.type === "html" ? uncomment(n.value) : ""; // コメントの中のタグは数えない
     if (!HAS_TAG.test(value)) { add(n); continue; }
     const lineAt = (at: number) => n.position!.start.line + value.slice(0, at).split("\n").length - 1;
     const tags = [...value.matchAll(TAG)].map((m) => ({ at: m.index, end: m.index + m[0].length, close: m[0].startsWith("</"), name: m[1] === undefined ? undefined : nameOf(m[1], lineAt(m.index)) }));
@@ -69,17 +79,17 @@ export function splitSections(body: RootContent[]): Part[] {
     between(at, value.length);
   }
   if (open) {
-    const stray = closing(open.nodes);
+    const stray = strayClose(open.nodes, "section");
     throw new SpecError(`${open.line} 行目: <section class="${open.name}"> が閉じられていません。${stray ? `${stray} 行目の </section> は、字下げをせずに、単独の行に書いてください` : "</section> を書いてください"}`);
   }
   return parts.filter((p) => p.name || p.nodes.length);
 }
 
-/** 箇条書きの中や文の途中にあって、セクションを閉じられなかった </section> の行 */
-function closing(nodes: RootContent[]): number | undefined {
+/** 箇条書きの中や文の途中にあって、囲みを閉じられなかった終了タグの行 */
+export function strayClose(nodes: RootContent[], tag: string): number | undefined {
   for (const n of nodes) {
-    if (n.type === "html" && /^\s*<\/section\s*>/i.test(n.value)) return n.position?.start.line;
-    const inner = "children" in n ? closing(n.children as RootContent[]) : undefined;
+    if (n.type === "html" && new RegExp(`^\\s*</${tag}\\s*>`, "i").test(n.value)) return n.position?.start.line;
+    const inner = "children" in n ? strayClose(n.children as RootContent[], tag) : undefined;
     if (inner) return inner;
   }
   return undefined;

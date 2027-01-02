@@ -19,9 +19,11 @@ const LEFT = "<<", UP = "^^";
 /** 区切りの行を2つ書いたときに、2つめを探す範囲。データの中の「---」の行を取り違えないため */
 const MAX_HEADS = 4;
 
-export function readTable(n: Table, warn: (message: string) => void = () => {}): TableShape {
+/** headless は、上の見出しを使わない表。Markdown の決まりで書いただけの、空の1行目を除く */
+export function readTable(n: Table, warn: (message: string) => void = () => {}, headless = false): TableShape {
   const count = n.children[0]!.children.length;
   let rows = n.children.map((r) => Array.from({ length: count }, (_, i) => r.children[i]));
+  if (headless && rows.length > 1 && rows[0]!.every((c) => !c?.children.length)) rows = rows.slice(1);
   const lineOf = (row: number) => rows[row]!.find((c) => c)?.position?.start.line ?? n.position?.start.line;
 
   let heads = 1;
@@ -53,6 +55,17 @@ export function readTable(n: Table, warn: (message: string) => void = () => {}):
   // 見出しのセルとつながっている行も、見出しにする
   for (let y = 0; y < heads; y++) for (const a of areas[y]!) heads = Math.max(heads, a.row + a.rows);
   return { cells: rows.map((r, y) => r.map((c, x) => (areas[y]![x]!.row === y && areas[y]![x]!.col === x ? c : undefined))), areas, heads };
+}
+
+/** 左の何列目までが見出しか。1列目の見出しと << でつながる列も、見出しにする。右端まで続く結合は、表の中の小見出しとみなして数えない */
+export function sideHeads(areas: Area[][], from: number): number {
+  const count = areas[0]!.length;
+  let heads = 1;
+  for (let x = 0; x < heads; x++) for (const row of areas.slice(from)) {
+    const end = row[x]!.col + row[x]!.cols;
+    if (end < count) heads = Math.max(heads, end);
+  }
+  return heads;
 }
 
 /** セルに「<<」か「^^」だけが書かれていれば、その記号。「\<<」や `<<` は、ふつうの文字として扱う */

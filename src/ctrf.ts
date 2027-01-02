@@ -180,7 +180,7 @@ function summary(items: Item[], words: Words, place: RootContent): Table {
     return [all.length, passed, failed, all.length - passed - failed].map(String).concat(percent(passed + failed, all.length), percent(passed, passed + failed));
   };
   return {
-    type: "table", position: place.position, align: ["left", "right", "right", "right", "right", "right", "right"],
+    type: "table", position: place.position, data: place.data, align: ["left", "right", "right", "right", "right", "right", "right"],
     children: [
       row(["対象", "項目数", words.passed, words.failed, words.other, "消化率", "合格率"]),
       ...[...groups].map(([k, own]) => row([typeof k === "string" ? k : textOf(k), ...counts(own)])),

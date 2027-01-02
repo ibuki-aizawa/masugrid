@@ -33,11 +33,12 @@ const revisionColumn = z.strictObject({
 });
 
 const table = z.strictObject({
+  head: z.enum(["top", "left", "both"]).describe("見出しにする所。top は上の行、left は左の列、both は両方。left では、1行目も普通の行になる"),
   headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color,
   sides: z.boolean().describe("縦の線を引く。false なら横の線だけにする"),
   stripe: color.nullable().describe("1行おきの塗り。なしは null"),
-  headRows: z.number().int().min(1).max(3).describe("見出しの行に使う最小の行数"),
-  headAlign: z.enum(["center", "column"]).describe("見出しの寄せ方。column は、その列の中身にそろえる"),
+  headRows: z.number().int().min(1).max(3).describe("上の見出しの行に使う最小の行数"),
+  headAlign: z.enum(["center", "column"]).describe("上の見出しの寄せ方。column は、その列の中身にそろえる。左の見出しは、いつも column と同じ"),
   indent: z.number().int().min(0).max(2).describe("左寄せのマスの字下げ"),
 });
 
@@ -79,6 +80,16 @@ const section = z.strictObject({
 }).partial();
 /** セクションごとに変えられる、テーマの項目 */
 export const SECTION_PARTS = ["text", "headings", "titles", "table", "list", "code", "quote"] as const;
+
+const block = z.strictObject({
+  text: text.partial().describe("この囲みだけ変える、text の項目。書かなかった項目は、まわりと同じになる"),
+  table: table.partial().describe("この囲みだけ変える、table の項目"),
+  list: list.partial().describe("この囲みだけ変える、list の項目"),
+  code: code.partial().describe("この囲みだけ変える、code の項目"),
+  quote: quote.partial().describe("この囲みだけ変える、quote の項目"),
+}).partial();
+/** 囲みごとに変えられる、テーマの項目 */
+export const BLOCK_PARTS = ["text", "table", "list", "code", "quote"] as const;
 
 /** <section> の class のうち、決まった働きがある名前と、これから働きを付けるために空けてある名前 */
 export const RESERVED: ReadonlyMap<string, "used" | "held"> = new Map([["toc", "used"], ["revisions", "used"], ["cover", "held"], ["default", "held"], ["figures", "held"], ["tables", "held"]]);
@@ -136,6 +147,7 @@ export const themeSchema = z.strictObject({
   header: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }).describe("{{title}} などの差し込みと、ページ番号の {{page}} を使える"),
   footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
   sections: z.record(z.string(), section).describe("原稿の <section class=\"名前\"> ごとの見た目。キーは class に書いた名前"),
+  blocks: z.record(z.string(), block).describe("原稿の <div class=\"名前\"> で囲んだ部分の見た目。キーは class に書いた名前"),
   excelTemplate: z.string().nullable().describe("表紙とページ枠の雛形にする xlsx。このテーマのファイルから見た相対パス"),
 });
 const checkedSchema = themeSchema.superRefine((t, c) => {
@@ -144,6 +156,7 @@ const checkedSchema = themeSchema.superRefine((t, c) => {
   };
   check(t.text.size, ["text", "size"]);
   for (const [name, s] of Object.entries(t.sections)) check(s.text?.size, ["sections", name, "text", "size"]);
+  for (const [name, b] of Object.entries(t.blocks)) check(b.text?.size, ["blocks", name, "text", "size"]);
 });
 export type Theme = z.infer<typeof themeSchema>;
 
@@ -162,7 +175,7 @@ const standard: Theme = {
   },
   titles: { size: null, color: null, align: "center", line: null, lineColor: "000000" },
   revisions: { columns: null, rows: 0 },
-  table: { headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040", sides: true, stripe: null, headRows: 1, headAlign: "center", indent: 0 },
+  table: { head: "top", headFill: "DDEBF7", headColor: "000000", headBold: true, line: "thin", lineColor: "404040", sides: true, stripe: null, headRows: 1, headAlign: "center", indent: 0 },
   code: { fill: "F5F5F5", line: "thin", lineColor: "A6A6A6", inlineColor: "7F3F00" },
   quote: { fill: "F7F7F7", bar: "thick", barColor: "A6A6A6" },
   alerts: {
@@ -188,6 +201,7 @@ const standard: Theme = {
   header: { left: "{{title}} {{subtitle}}", center: "", right: "{{document_id}}" },
   footer: { left: "", center: "{{page}}", right: "" },
   sections: {},
+  blocks: {},
   excelTemplate: null,
 };
 

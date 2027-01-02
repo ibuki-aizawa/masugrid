@@ -3,6 +3,7 @@ import GithubSlugger from "github-slugger";
 import { imageSize } from "image-size";
 import type { Blockquote, Code, Heading, Image, List, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { toString } from "mdast-util-to-string";
+import { markBlocks } from "./block.ts";
 import { drawCover } from "./cover.ts";
 import { fillCtrf, loadCtrf } from "./ctrf.ts";
 import { SpecError } from "./error.ts";
@@ -10,9 +11,9 @@ import { Grid, type Rect } from "./grid.ts";
 import { FIELDS, parseSpec, type Doc } from "./parse.ts";
 import { insertOf, type Part } from "./section.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
-import { readTable, type Area } from "./table.ts";
+import { readTable, sideHeads, type Area } from "./table.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
-import { merge, RESERVED, resolveTheme, SECTION_PARTS, type LoadFile, type Theme } from "./theme.ts";
+import { BLOCK_PARTS, merge, RESERVED, resolveTheme, SECTION_PARTS, type LoadFile, type Theme } from "./theme.ts";
 import { checkVersion } from "./version.ts";
 import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
 
@@ -166,7 +167,7 @@ class Renderer {
       if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
       if (width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
       if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
-      const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0));
+      const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0), ...doc.body.map((n) => (n.data?.block && theme.blocks[n.data.block]?.text?.size) || 0));
       if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`);
       if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
       layout = {
@@ -255,6 +256,17 @@ class Renderer {
     this.fixed = isFixedPitch(this.theme.text.font);
     this.#font = look.text && { name: this.theme.text.font, size: this.theme.text.size, color: this.theme.text.color };
     try { return draw(); } finally { Object.assign(this, { theme, fixed }); this.#font = undefined; this.ground = this.base; }
+  }
+
+  /** <div class="名前"> で囲んだ部分の見た目を、まわりの見た目に重ねて描く。ページの土台は変えない */
+  framed(g: Grid, name: string, draw: () => void): void {
+    const { theme, fixed } = this, { font } = g, look = theme.blocks[name]!;
+    this.theme = merge(theme, Object.fromEntries(BLOCK_PARTS.filter((k) => look[k]).map((k) => [k, look[k]]))) as Theme;
+    if (look.text) {
+      this.fixed = isFixedPitch(this.theme.text.font);
+      g.font = { name: this.theme.text.font, size: this.theme.text.size, color: this.theme.text.color };
+    }
+    try { draw(); } finally { Object.assign(this, { theme, fixed }); g.font = font; }
   }
 
   /** 題名のある図と表に、原稿の順で番号を付ける。参照は図や表より前にも書けるので、描く前に決めておく */
@@ -416,7 +428,8 @@ class Renderer {
     nodes.forEach((n, i) => {
       if (n.type === "definition") return;
       if (i > 0 && !tight && nodes[i - 1]!.type !== "heading") g.gap();
-      this.block(g, n, nodes.slice(i + 1).find((x) => x.type !== "definition" && x.type !== "html"), col, cols);
+      const draw = () => this.block(g, n, nodes.slice(i + 1).find((x) => x.type !== "definition" && x.type !== "html"), col, cols);
+      if (n.data?.block) this.framed(g, n.data.block, draw); else draw();
     });
   }
 
@@ -438,7 +451,7 @@ class Renderer {
         return;
       case "html":
         if (isPageBreak(n)) g.pageBreak();
-        else if (!n.value.trim().startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
+        else if (!isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
         return;
       case "footnoteDefinition":
         this.text(g, col, cols, [{ text: `[${n.identifier}] ${toString(n)}` }]);
@@ -508,7 +521,7 @@ class Renderer {
   }
 
   table(g: Grid, n: Table, col: number, cols: number): void {
-    const { cells, areas, heads } = readTable(n, (m) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); });
+    const { cells, areas, heads } = readTable(n, (m) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); }, this.theme.table.head === "left");
     const rows = cells.map((r) => r.map((c) => (c ? this.runs(c.children) : [])));
     const align = n.align?.map((a) => a ?? undefined) ?? [];
     const filled = this.#filled?.node === n ? this.#filled.rows : 0;
@@ -525,12 +538,15 @@ class Renderer {
     });
   }
 
-  /** 表を描く。rows の先頭の heads 行が見出し。areas は結合の範囲で、省略すると結合なし。widths が null の列の幅は、中身に合わせる */
+  /** 表を描く。上を見出しにする表では、rows の先頭の heads 行が見出し。areas は結合の範囲で、省略すると結合なし。widths が null の列の幅は、中身に合わせる */
   rows(g: Grid, rows: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { heads?: number; areas?: Area[][]; widths?: (number | null)[]; widest?: number; where?: string; numbered?: Numbered; atLeast?: number } = {}): void {
-    const { heads = 1, numbered, atLeast = 0 } = options;
+    const { numbered, atLeast = 0 } = options;
     const areas = options.areas ?? rows.map((r, row) => r.map((_, i) => ({ row, col: i, rows: 1, cols: 1 })));
     const look = this.theme.table;
-    const runs = rows.map((r, y) => (y < heads ? r.map((c) => c.map((p) => ({ ...p, bold: look.headBold, color: look.headColor }))) : r));
+    const heads = look.head === "left" ? 0 : options.heads ?? 1;
+    const sides = look.head === "top" ? 0 : sideHeads(areas, heads);
+    const isHead = (y: number, x: number) => y < heads || x < sides;
+    const runs = rows.map((r, y) => r.map((c, x) => (isHead(y, x) ? c.map((p) => ({ ...p, bold: look.headBold, color: look.headColor })) : c)));
     // 横に結合したセルの文字は、1列の幅を決める材料にしない
     const alone = runs.map((r, y) => r.map((c, x) => (areas[y]![x]!.cols > 1 ? [] : c)));
     // 幅を決めていない列で、残りの幅を分ける。余りは widest の列に渡す
@@ -539,7 +555,7 @@ class Renderer {
     const rest = cols - given.reduce<number>((a, w) => a + (w ?? 0), 0);
     if (free.length < given.length && rest < free.length) throw new SpecError(`${options.where} の width の合計が大きすぎて、表が ${cols} マスの幅に入りません。小さくするか、なしにしてください`);
     const widest = free.indexOf(options.widest ?? -1);
-    const shared = free.length ? this.columnWidths(alone.map((r) => free.map((i) => r[i]!)), rest, widest < 0 ? undefined : widest) : [];
+    const shared = free.length ? this.columnWidths(alone.map((r) => free.map((i) => r[i]!)), rest, widest < 0 ? undefined : widest, free.filter((i) => i < sides).length) : [];
     const widths = given.map((w, i) => w ?? shared[free.indexOf(i)]!);
     const lefts = widths.map((_, i) => col + total(widths.slice(0, i)));
     const span = (a: Area) => total(widths.slice(a.col, a.col + a.cols));
@@ -572,15 +588,15 @@ class Renderer {
     const draw = (from: number, to: number, fill: string | null) => {
       const h = sizes(from, to);
       for (const a of new Set(areas.slice(from, to).flat())) {
-        const isHead = a.row < heads;
+        const head = isHead(a.row, a.col);
         const [first, last] = [Math.max(a.row, from) - from, Math.min(a.row + a.rows, to) - from];
         const place = { row: g.row + total(h.slice(0, first)), col: lefts[a.col]!, rows: total(h.slice(first, last)), cols: span(a) };
         // 横に結合した列の寄せ方が違うときは、左に寄せる
         const own = align.slice(a.col, a.col + a.cols);
-        const side = isHead && look.headAlign === "center" ? "center" : (own.every((h) => h === own[0]) && own[0]) || "left";
-        const { value, to: target } = this.linked(runs[a.row]![a.col]!, isHead ? look.headColor : undefined);
+        const side = a.row < heads && look.headAlign === "center" ? "center" : (own.every((h) => h === own[0]) && own[0]) || "left";
+        const { value, to: target } = this.linked(runs[a.row]![a.col]!, head ? look.headColor : undefined);
         if (target) this.references.push({ grid: g, ...place, to: target });
-        g.put(place, value, style(side, fill));
+        g.put(place, value, style(side, head ? look.headFill ?? fill : fill));
       }
       g.row += total(h);
     };
@@ -614,13 +630,13 @@ class Renderer {
       }
     }
     for (let i = 0; i < atLeast - (rows.length - heads) && g.fits(1); i++) {
-      widths.forEach((w, x) => g.put({ row: g.row, col: lefts[x]!, rows: 1, cols: w }, "", style(align[x] ?? "left", stripe(blocks.length + i))));
+      widths.forEach((w, x) => g.put({ row: g.row, col: lefts[x]!, rows: 1, cols: w }, "", style(align[x] ?? "left", (x < sides && look.headFill) || stripe(blocks.length + i))));
       g.row++;
     }
   }
 
-  /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す */
-  columnWidths(rows: Run[][][], cols: number, widest?: number): number[] {
+  /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す。左に見出しの列が sides 列あるときは、残りの列で等しく分ける */
+  columnWidths(rows: Run[][][], cols: number, widest?: number, sides = 0): number[] {
     const count = rows[0]!.length;
     if (count > cols) throw new SpecError(`列が ${count} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
     const em = this.theme.text.size * 96 / 72;
@@ -631,8 +647,9 @@ class Renderer {
     const least = Array.from({ length: count }, (_, i) => Math.min(natural[i]!, units(Math.max(2, ...cell(i).map((t) => longestUnit(t, this.fixed))))));
     const pick = (score: (i: number) => number) => natural.reduce((best, _, i) => (score(i) > score(best) ? i : best), 0);
     if (total(natural) <= cols) {
-      const w = [...natural];
-      w[widest ?? pick((i) => natural[i]!)]! += cols - total(natural);
+      const w = [...natural], extra = cols - total(natural), free = count - sides;
+      if (widest === undefined && sides && free) return w.map((v, i) => (i < sides ? v : v + Math.floor(extra / free) + (i >= count - extra % free ? 1 : 0)));
+      w[widest ?? pick((i) => natural[i]!)]! += extra;
       return w;
     }
     const w = [...least];
@@ -650,7 +667,7 @@ class Renderer {
     for (const line of lines) {
       if (g.need(1) && g.row > start) { close(); start = g.row; } // 枠はページごとに閉じる
       g.cells.set(`${g.row},${col}`, { style: { v: "center" } });
-      g.cells.set(`${g.row},${col + 1}`, { value: line, style: { v: "center" } });
+      g.cells.set(`${g.row},${col + 1}`, { value: line, style: { v: "center", ...(g.font && { font: g.font }) } });
       g.row++;
     }
     close();
@@ -856,7 +873,7 @@ class Renderer {
     if (!parts.some((p) => p.name)) return parts;
     return parts.filter((p) => {
       if (p.nodes.some((n) => n.type !== "definition" && n.type !== "html")) return true;
-      for (const n of p.nodes) if (n.type === "html" && !isComment(n)) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
+      for (const n of p.nodes) if (n.type === "html" && !isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
       if (p.name) this.warn(`${p.line} 行目: <section class="${p.name}"> の中身がないため、ページを作りませんでした`);
       return false;
     });
@@ -1012,6 +1029,7 @@ export async function convert(markdown: string, options: ConvertOptions = {}): P
     template = readTemplate(data, warn);
   }
 
+  markBlocks(doc, Object.keys(theme.blocks), warn);
   const ctrf = options.ctrf ?? doc.ctrf;
   if (ctrf) fillCtrf(doc, await loadCtrf(ctrf, load), ctrf, theme, warn);
 

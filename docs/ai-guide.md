@@ -183,7 +183,7 @@ gantt
 
 - 脚注（`[^1]`）。本文か表の中に書く。
 - 数式（`$…$`）。そのままの文字で出る。文か、コードブロックで書く。
-- `<br>`、`<!-- pagebreak -->`、`<section class="…">` のほかの HTML。HTML のタグは無視される。`revisions` のほかの `<section>` は、利用者から class の名前の指定があったときだけ使う。
+- `<br>`、`<!-- pagebreak -->`、`<section class="…">`、`<div class="…">` のほかの HTML。HTML のタグは無視される。`revisions` のほかの `<section>` と、`<div>` は、利用者から class の名前の指定があったときだけ使う。`<div>` のタグの書き方は、`<section>` と同じ。
 - 文の途中に置いた画像。
 
 ## 見本
