@@ -971,13 +971,19 @@ function pageRowsOf(layout: Layout): number {
 
 const cellText = (v: string | Run[] | undefined) => (typeof v === "string" ? v : plain(v ?? []));
 
+/** 一部の文字だけの書式を保ったまま、差し込みを埋める。差し込みの途中で書式が変わっているときは、どちらの書式か決められないので undefined */
+function fillRuns(value: string | Run[] | undefined, fill: (text: string) => string): Run[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const whole = plain(value).match(/\{\{.*?\}\}/gs)?.length ?? 0, parts = value.reduce((n, r) => n + (r.text.match(/\{\{.*?\}\}/gs)?.length ?? 0), 0);
+  return whole === parts ? value.map((r) => ({ ...r, text: fill(r.text) })).filter((r) => r.text) : undefined;
+}
+
 /** 雛形のシートの先頭 rows 行を写し、差し込みを埋める */
 function stamp(g: Grid, t: TemplateSheet, rows: number, fill: (text: string) => string): void {
   for (const [key, cell] of t.cells) {
     if (Number(key.split(",")[0]) >= rows) continue;
     const text = cellText(cell.value);
-    // 差し込みの途中で書式が変わっていることがあるので、差し込みのあるセルは1つの書式にまとめる
-    g.cells.set(key, text.includes("{{") ? { ...cell, value: fill(text) } : cell);
+    g.cells.set(key, text.includes("{{") ? { ...cell, value: fillRuns(cell.value, fill) ?? fill(text) } : cell);
   }
   for (const m of t.merges) if (m.row + m.rows <= rows) g.merges.push(m);
   for (const p of t.pictures) if (p.row < rows) g.pictures.push(p);

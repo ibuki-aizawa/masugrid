@@ -57,3 +57,18 @@ test("雛形の書式の値に記号が入っていても、出力の XML に割
   const book = writeXlsx([{ name: "a", rowCount: 1, cells, merges: [], pictures: [], links: [], breaks: [], firstPage: 1, layout }] as never, { font: { name: "a", size: 11 }, title: "", author: "" });
   assert.ok(!strFromU8(unzipSync(book)["xl/styles.xml"]!).includes("<x a="));
 });
+test("差し込みのあるセルでも、一部の文字だけの書式を保つ。差し込みの途中で書式が変わるときは、1つの書式にまとめる", async () => {
+  const layout = { columns: 20, cellW: 20, cellH: 20, titleRows: 0, gridlines: false, orientation: "portrait", paper: 9, margins: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 } };
+  const red = { color: "FF0000", size: 20 }, font = { name: "ＭＳ ゴシック", size: 11, color: "000000" };
+  const cells = new Map<string, unknown>([
+    ["0,0", { value: [{ text: "第" }, { text: "{{version}}", ...red }, { text: "版" }], style: { font } }],
+    ["1,0", { value: [{ text: "{{ver", ...red }, { text: "sion}} 版" }], style: { font } }],
+    ["2,0", { value: [{ text: "{{client}}", ...red }, { text: "御中" }], style: { font } }],
+  ]);
+  const book = writeXlsx([{ name: "表紙", rowCount: 3, cells, merges: [], pictures: [], links: [], breaks: [], firstPage: 1, layout }] as never, { font, title: "", author: "" });
+  const r = await run("---\ntitle: a\nversion: 1.2\n---\n\n# 章\n\nx", { theme: { excelTemplate: "runs.xlsx" }, files: { "runs.xlsx": book } });
+  const at = (k: string) => { const v = r.sheet("表紙").cells.get(k)!.value; return typeof v === "string" ? v : v!.map((x) => [x.text, x.color, x.size]); };
+  assert.deepEqual(at("0,0"), [["第", "000000", 11], ["1.2", "FF0000", 20], ["版", "000000", 11]]);
+  assert.equal(at("1,0"), "1.2 版");
+  assert.deepEqual(at("2,0"), [["御中", "000000", 11]]); // 空になった差し込みは残さない
+});
