@@ -12,6 +12,8 @@ export interface CoverInput {
   lines: (text: string, cols: number, size?: number) => number;
   /** 表と同じ枠 */
   box: () => Border | undefined;
+  /** 日付を手で書く行の文字 */
+  stampDate: { wide: string; narrow: string };
 }
 
 const MARGIN = 2;
@@ -75,7 +77,7 @@ function stamps(g: Grid, c: CoverInput, row: number, right: number, w: number, d
     const col = right - w * (names.length - i);
     g.put({ row, col, rows: 1, cols: w }, name, { h: "center", border: c.box(), font: { color: c.theme.table.headColor }, fill: c.theme.table.headFill ?? undefined });
     g.put({ row: row + 1, col, rows: STAMP_ROWS, cols: w }, undefined, { border: c.box() });
-    if (dated) g.put({ row: row + 1 + STAMP_ROWS, col, rows: 1, cols: w }, w < 6 ? "年　月　日" : "　　年　　月　　日", { h: "center", font: { size: 9 }, border: c.box() });
+    if (dated) g.put({ row: row + 1 + STAMP_ROWS, col, rows: 1, cols: w }, w < 6 ? c.stampDate.narrow : c.stampDate.wide, { h: "center", font: { size: 9 }, border: c.box() });
   });
 }
 

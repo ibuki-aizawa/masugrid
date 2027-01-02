@@ -12,8 +12,8 @@ const doc = (...parts: string[]) => `---\ntitle: 甲\n---\n\n${parts.join("\n\n"
 
 test("Masugrid を意識していない Markdown でも、表紙と目次の付いた文書になる", async () => {
   const r = await run("# Design Doc\n\nHello.\n\n## Goals\n\n- a\n- b\n\n## Plan\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n");
-  assert.deepEqual(r.names, ["表紙", "目次", "本文", "1.Goals", "2.Plan"]);
-  find(r.sheet("表紙"), "Design Doc");
+  assert.deepEqual(r.names, ["Cover", "Contents", "Body", "1.Goals", "2.Plan"]);
+  find(r.sheet("Cover"), "Design Doc");
   assert.deepEqual(r.warnings, []);
 });
 
@@ -184,7 +184,7 @@ test("自動の目次にも、セクションの見た目が効く", async () =>
 });
 
 test("これから使うために空けてある名前は、デフォルトと同じ見た目にして知らせる。ほかの名前は知らせない", async () => {
-  for (const name of ["cover", "default", "figures", "tables"]) {
+  for (const name of ["cover", "default"]) {
     const r = await run(doc("# 章\n\nx", section(name, "# 別\n\ny")), { theme: { sections: { [name]: {} } } });
     assert.deepEqual(r.names, ["表紙", "目次", "1.章", "2.別"]);
     assert.equal(r.warnings.length, 1);

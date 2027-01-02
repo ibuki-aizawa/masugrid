@@ -22,7 +22,7 @@ export async function renderDiagrams(
     if (e instanceof SpecError) throw e; // 実行ファイル(exe/browser.ts)の、入れ方の案内
     // puppeteer の版ごとに使う Chrome が決まっているので、版も添える。付けないと、別の版が入って動かないことがある
     const version = e.message.match(/\(ver\. ([\d.]+)\)/)?.[1];
-    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser(GitHub Actions では browser)で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""} を実行してください。\n${e.message}`);
+    throw new SpecError(`Mermaid の描画に使うブラウザーを起動できません。--browser(GitHub Actions では browser)で Chrome の場所を指定するか、npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""} を実行してください。\n${e.message}`, `Can't start the browser that draws Mermaid diagrams. Give the location of Chrome with --browser (browser in GitHub Actions), or run npx puppeteer browsers install chrome-headless-shell${version ? `@${version}` : ""}.\n${e.message}`);
   });
   try {
     const out: Diagram[] = [];
@@ -33,10 +33,9 @@ export async function renderDiagrams(
           mermaidConfig: { theme: theme.theme as "neutral", themeVariables: theme.variables },
         });
         const { width, height } = pngSize(data);
-        const kind = code.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*%%.*$/gm, "").trim().split(/\s/)[0] ?? "";
-        out.push({ data, width: width / SCALE, height: height / SCALE, title: title ?? "", alt: desc || title || `Mermaid の図 (${kind})` });
+        out.push({ data, width: width / SCALE, height: height / SCALE, title: title ?? "", alt: desc || title || "" });
       } catch (e) {
-        throw new SpecError(`${line} 行目の Mermaid を図にできません: ${(e as Error).message}`);
+        throw new SpecError(`${line} 行目の Mermaid を図にできません: ${(e as Error).message}`, `Line ${line}: can't draw this Mermaid diagram: ${(e as Error).message}`);
       }
     }
     return out;
@@ -49,7 +48,7 @@ export async function renderDiagrams(
 export async function insideRoot(root: string, path: string): Promise<string> {
   const [base, real] = await Promise.all([realpath(root), realpath(path)]);
   const rest = relative(base, real);
-  if (rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest)) throw new SpecError(`使ってよいフォルダーの外にあるため、使えません: ${path}`);
+  if (rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest)) throw new SpecError(`使ってよいフォルダーの外にあるため、使えません: ${path}`, `This file is outside the folder that can be used: ${path}`);
   return real;
 }
 

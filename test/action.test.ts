@@ -55,6 +55,14 @@ test("action は、版が合わない原稿だけを失敗にし、版の決め�
   assert.deepEqual([r.code, r.made], [1, ["masugrid-out/b.xlsx"]]);
   assert.match(r.out, /^::error file=a\.md::この原稿は Masugrid 99\.1 向けです.*npx masugrid@99\.1 .*v99\.1\.0 のようなタグ/m);
 });
+test("action は、英語の原稿には英語で伝え、原稿を読む前のエラーは両方の言語で伝える", async () => {
+  const { root } = await workspace({ "a.md": "# A\n\n![x](nai.png)\n", "b.md": '# A\n\n<img src="a">\n', "c.md": '---\nmasugrid: "99.1"\n---\n\n# A\n' });
+  const r = await act(root, { MASUGRID_FILES: "*.md" });
+  assert.match(r.out, /^::error file=a\.md,line=3::Line 3: can't read the image: nai\.png/m);
+  assert.match(r.out, /^::warning file=b\.md,line=3::Line 3: HTML was ignored/m);
+  assert.match(r.out, /^::error file=c\.md::.*99\.1.*such as v99\.1\.0 after the @/m);
+  assert.match((await act(root, { MASUGRID_FILES: "nai/*.md" })).out, /^::error::files に当てはまる.*%0ANo Markdown matches files: nai/m);
+});
 test("action は、当てはまる Markdown がなければ失敗する", async () => {
   const { root } = await workspace({ "a.md": "# 章" });
   for (const files of ["", "docs/*.md", "a.md\ndocs/*.md"]) {

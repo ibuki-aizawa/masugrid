@@ -2,25 +2,28 @@
 // 描く前に原稿の表を書き換えるだけなので、描画のコードは CTRF を知らない。
 import type { Heading, RootContent, Table, TableCell, TableRow } from "mdast";
 import { toString } from "mdast-util-to-string";
-import { SpecError } from "./error.ts";
+import { SpecError, type Lang, type Warn } from "./error.ts";
 import type { Doc } from "./parse.ts";
 import { insertOf } from "./section.ts";
 import { readTable, type Area } from "./table.ts";
 import type { LoadFile, Theme } from "./theme.ts";
+import type { WORDS } from "./words.ts";
 
 type Result = "passed" | "failed" | "other";
 interface Test { name: string; ids: string[]; result: Result; time: number }
 type Words = Theme["ctrf"];
+type Labels = typeof WORDS[Lang];
 
-/** 結果を入れる表の、列の見出し */
-const ID = "項番", RESULT = "結果", DATE = "実施日";
 /** 注意に並べる名前の数。多すぎると、ほかの注意が埋もれる */
 const SHOWN = 5;
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const bare = (s: string) => s.normalize("NFKC").replace(/\s/g, "");
 const textOf = (n: TableCell | Heading | undefined) => (n ? toString(n, { includeHtml: false }).trim() : "");
-const listed = (names: string[]) => `${names.slice(0, SHOWN).join("、")}${names.length > SHOWN ? ` ほか ${names.length - SHOWN} 件` : ""}`;
+const listed = (names: string[], lang: Lang = "ja") => {
+  const more = names.length - SHOWN, shown = names.slice(0, SHOWN);
+  return lang === "ja" ? `${shown.join("、")}${more > 0 ? ` ほか ${more} 件` : ""}` : `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
 const worst = (all: Result[]): Result => (all.includes("failed") ? "failed" : all.length && all.every((r) => r === "passed") ? "passed" : "other");
 
 /** 文字の先頭にある項番。「UT-01 …」「[UT-01] …」「UT-01: …」のどれでも UT-01 になる */
@@ -42,13 +45,13 @@ export async function loadCtrf(path: string, load: LoadFile): Promise<Test[] | u
   try { data = await load(path); }
   catch (e) {
     if ((e as { code?: string }).code === "ENOENT") return undefined;
-    throw new SpecError(`CTRF のファイルを読めません: ${path}${e instanceof SpecError ? `\n${e.message}` : ""}`);
+    throw new SpecError(`CTRF のファイルを読めません: ${path}${e instanceof SpecError ? `\n${e.ja}` : ""}`, `Can't read the CTRF file: ${path}${e instanceof SpecError ? `\n${e.en}` : ""}`);
   }
   let json: unknown;
   try { json = JSON.parse(new TextDecoder().decode(data)); }
-  catch (e) { throw new SpecError(`CTRF のファイルが JSON として読めません: ${path}\n${(e as Error).message}`); }
+  catch (e) { throw new SpecError(`CTRF のファイルが JSON として読めません: ${path}\n${(e as Error).message}`, `The CTRF file is not valid JSON: ${path}\n${(e as Error).message}`); }
   const results = isMap(json) && isMap(json.results) ? json.results : undefined;
-  if (!results || !Array.isArray(results.tests)) throw new SpecError(`CTRF の形になっていません。results.tests がありません: ${path}`);
+  if (!results || !Array.isArray(results.tests)) throw new SpecError(`CTRF の形になっていません。results.tests がありません: ${path}`, `This is not a CTRF file. It has no results.tests: ${path}`);
   const summary = isMap(results.summary) ? results.summary : {};
   // 時刻がないときに 0 を書くツールがあるので、0 は「なし」とみなす
   const time = (...all: unknown[]) => all.find((t): t is number => typeof t === "number" && t > 0) ?? 0;
@@ -68,9 +71,9 @@ const dateOf = (time: number) => new Date(time + 9 * 60 * 60 * 1000).toISOString
 interface Item { id: string; result: Result; at: (Heading | string)[] }
 
 /** 原稿の表に結果を入れ、{{ ctrf }} を件数の表に置き換える。tests が undefined なら、まだ試験をしていない */
-export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, theme: Theme, warn: (message: string) => void): void {
-  const words = theme.ctrf;
-  if (!tests) warn(`CTRF のファイルがないため、結果が空の項目を「${words.other}」にしました: ${path}`);
+export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, theme: Theme, labels: Labels, warn: Warn): void {
+  const words = theme.ctrf, { columns } = labels;
+  if (!tests) warn(`CTRF のファイルがないため、結果が空の項目を「${words.other}」にしました: ${path}`, `There is no CTRF file, so the items with no result are set to "${words.other}": ${path}`);
   const items: Item[] = [];
   const tables: { table: Table; at: Item["at"] }[] = [];
 
@@ -89,8 +92,8 @@ export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, them
   }
 
   // 先に原稿の項番を集める。テスト名の先頭の語が項番かどうかは、原稿にあるかで決まる
-  const found = tables.flatMap(({ table, at }) => { const t = itemsIn(table); return t ? [{ ...t, at }] : []; });
-  if (!found.length) warn(`CTRF の結果を入れる表がありません。「${ID}」と「${RESULT}」の列がある表に入れます`);
+  const found = tables.flatMap(({ table, at }) => { const t = itemsIn(table, columns); return t ? [{ ...t, at }] : []; });
+  if (!found.length) warn(`CTRF の結果を入れる表がありません。「${columns.id[0]}」と「${columns.result[0]}」の列がある表に入れます`, `There is no table for the CTRF results. They go in tables with the columns "${columns.id[0]}" and "${columns.result[0]}"`);
   const ids = new Set(found.flatMap((t) => t.items.map((i) => i.id)));
   const byId = new Map<string, Test[]>();
   const lost: string[] = [];
@@ -103,7 +106,7 @@ export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, them
   // 「結果」のセルは、いくつかの項目で結合されていることがある。最後にまとめて書き込む
   const results = new Map<TableCell, Result[]>(), dates = new Map<TableCell, number[]>();
   const add = <T>(to: Map<TableCell, T[]>, cells: TableCell[], v: T) => { for (const c of cells) to.set(c, [...to.get(c) ?? [], v]); };
-  const seen = new Set<string>(), twice = new Set<string>(), untested: string[] = [], unknown = new Set<string>(), changed: string[] = [];
+  const seen = new Set<string>(), twice = new Set<string>(), untested: string[] = [], unknown = new Map<string, string>(), changed: string[] = [];
   const kindOf = (w: string) => (["passed", "failed", "other"] as const).find((k) => bare(words[k]) === bare(w));
   for (const { items: own, at } of found) for (const { id, text, line, results: marks, dates: days } of own) {
     if (seen.has(id)) twice.add(text);
@@ -112,7 +115,7 @@ export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, them
     // テストのない項目は、手で確かめる項目とみなす。書かれた結果と実施日は残し、件数にも数える
     const written = marks.map(textOf).filter(Boolean);
     if (!hits) {
-      for (const w of written) if (!kindOf(w)) unknown.add(`${line} 行目の「${w}」`);
+      for (const w of written) if (!kindOf(w)) unknown.set(`${line} 行目の「${w}」`, `"${w}" on line ${line}`);
       if (!written.length) { add(results, marks, "other"); untested.push(text); }
       items.push({ id, at, result: worst(written.map((w) => kindOf(w) ?? "other")) });
       continue;
@@ -126,22 +129,25 @@ export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, them
   for (const [c, all] of results) write(c, words[worst(all)]);
   for (const [c, all] of dates) write(c, Math.max(...all) ? dateOf(Math.max(...all)) : "");
   // 結果のない項目は、まだ手で確かめていないだけのこともある。項番の書き間違いが疑わしいときにだけ、並べて知らせる
-  if (found.length && lost.length) warn(`原稿の項番と合わないテストがあります。テスト名の先頭に項番を書くと、表に入ります: ${listed(lost)}${untested.length ? `\n結果が空の項番: ${listed(untested)}` : ""}`);
-  if (changed.length) warn(`手で書いた結果と違うため、CTRF の結果に置き換えました: ${listed(changed)}`);
-  if (twice.size) warn(`同じ項番が2回以上あり、同じ結果を入れました。項番を分けてください: ${listed([...twice])}`);
-  if (unknown.size) warn(`手で書いた結果のうち、「${words.passed}」「${words.failed}」「${words.other}」のどれでもないものは、件数では「${words.other}」に入れました: ${listed([...unknown])}`);
+  if (found.length && lost.length) warn(`原稿の項番と合わないテストがあります。テスト名の先頭に項番を書くと、表に入ります: ${listed(lost)}${untested.length ? `\n結果が空の項番: ${listed(untested)}` : ""}`,
+    `Some tests don't match any test ID in the manuscript. Start the test name with the ID to put its result in the table: ${listed(lost, "en")}${untested.length ? `\nIDs with no result: ${listed(untested, "en")}` : ""}`);
+  if (changed.length) warn(`手で書いた結果と違うため、CTRF の結果に置き換えました: ${listed(changed)}`, `Some results written by hand differed, so the CTRF results replaced them: ${listed(changed, "en")}`);
+  if (twice.size) warn(`同じ項番が2回以上あり、同じ結果を入れました。項番を分けてください: ${listed([...twice])}`, `The same test ID appears more than once, so the same result was set. Give each item its own ID: ${listed([...twice], "en")}`);
+  if (unknown.size) warn(`手で書いた結果のうち、「${words.passed}」「${words.failed}」「${words.other}」のどれでもないものは、件数では「${words.other}」に入れました: ${listed([...unknown.keys()])}`,
+    `Some results written by hand are not "${words.passed}", "${words.failed}" or "${words.other}", so they are counted as "${words.other}": ${listed([...unknown.values()], "en")}`);
 
-  doc.parts = doc.parts.map((p) => ({ ...p, nodes: p.nodes.flatMap((n) => (insertOf(n) !== "ctrf" ? [n] : items.length ? [summary(items, words, n)] : [])) }));
+  doc.parts = doc.parts.map((p) => ({ ...p, nodes: p.nodes.flatMap((n) => (insertOf(n) !== "ctrf" ? [n] : items.length ? [summary(items, words, labels.summary, n)] : [])) }));
   doc.body = doc.parts.flatMap((p) => p.nodes);
 }
 
 interface Row { id: string; text: string; line?: number; results: TableCell[]; dates: TableCell[] }
 
-/** 表の中の試験項目。「項番」と「結果」の列がなければ undefined */
-function itemsIn(table: Table): { items: Row[] } | undefined {
+/** 表の中の試験項目。項番と結果の列がなければ undefined */
+function itemsIn(table: Table, columns: Labels["columns"]): { items: Row[] } | undefined {
   const { cells, heads } = readTable(table);
-  const column = (label: string) => cells[0]!.findIndex((_, x) => cells.slice(0, heads).some((r) => bare(textOf(r[x])) === label));
-  const [id, result, date] = [column(ID), column(RESULT), column(DATE)];
+  const key = (s: string) => bare(s).toLowerCase();
+  const column = (labels: string[]) => labels.map((label) => cells[0]!.findIndex((_, x) => cells.slice(0, heads).some((r) => key(textOf(r[x])) === key(label)))).find((x) => x >= 0) ?? -1;
+  const [id, result, date] = [column(columns.id), column(columns.result), column(columns.date)];
   if (id < 0 || result < 0) return undefined;
   // 右端のセルを省いた行にも書き込めるように、足りないセルを足してから読み直す
   const count = table.children[0]!.children.length;
@@ -162,7 +168,7 @@ function itemsIn(table: Table): { items: Row[] } | undefined {
 function write(cell: TableCell, value: string): void { cell.children = value ? [{ type: "text", value }] : []; }
 
 /** 見出しごとの件数の表。表が2つ以上に分かれる、いちばん浅い見出しでまとめる */
-function summary(items: Item[], words: Words, place: RootContent): Table {
+function summary(items: Item[], words: Words, labels: Labels["summary"], place: RootContent): Table {
   const keyAt = (i: Item, level: number) => i.at[level] ?? i.at.at(-1)!;
   const deepest = Math.max(...items.map((i) => i.at.length)) - 1;
   let level = 0;
@@ -182,9 +188,9 @@ function summary(items: Item[], words: Words, place: RootContent): Table {
   return {
     type: "table", position: place.position, data: place.data, align: ["left", "right", "right", "right", "right", "right", "right"],
     children: [
-      row(["対象", "項目数", words.passed, words.failed, words.other, "消化率", "合格率"]),
+      row([labels.target, labels.items, words.passed, words.failed, words.other, labels.progress, labels.rate]),
       ...[...groups].map(([k, own]) => row([typeof k === "string" ? k : textOf(k), ...counts(own)])),
-      ...(groups.size > 1 ? [row(["合計", ...counts(items)], true)] : []),
+      ...(groups.size > 1 ? [row([labels.total, ...counts(items)], true)] : []),
     ],
   };
 }

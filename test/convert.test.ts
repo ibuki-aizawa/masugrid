@@ -150,7 +150,7 @@ test("列が多すぎる表は、直し方を添えて止まる", async () => {
   await assert.rejects(run(`# 表\n\n${row("a")}\n${row("-")}\n${row("b")}`), /landscape/);
 });
 test("壊れた front matter は、理由を出して止まる", async () => {
-  await assert.rejects(run("---\ntitle: [\n---\n\nx"), /front matter を読めません/);
+  await assert.rejects(run("---\ntitle: [\n---\n\n章"), /front matter を読めません/);
 });
 test("改訂履歴は、改訂内容が短くても、余った幅を改訂内容の列に渡す", async () => {
   const r = await run(`${META}# 章\n\n本文`);

@@ -48,8 +48,8 @@ test("front matter にない差し込みは空にして、一度だけ注意を�
   assert.deepEqual(r.warnings, ["{{project_code}} に入れる文字が front matter の variables にありません。空にしました"]);
 });
 test("使えない雛形は、理由を出して止まる", async () => {
-  await assert.rejects(run("x", { theme: { excelTemplate: "nai.xlsx" } }), /雛形を読めません/);
-  await assert.rejects(run("x", { theme: { excelTemplate: "bad.xlsx" }, files: { "bad.xlsx": "zip ではない" } }), /パスワードのない/);
+  await assert.rejects(run("章", { theme: { excelTemplate: "nai.xlsx" } }), /雛形を読めません/);
+  await assert.rejects(run("章", { theme: { excelTemplate: "bad.xlsx" }, files: { "bad.xlsx": "zip ではない" } }), /パスワードのない/);
 });
 test("雛形の書式の値に記号が入っていても、出力の XML に割り込まない", () => {
   const evil = '"/><x a="', edge = { line: evil, color: evil } as never;

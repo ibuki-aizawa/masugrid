@@ -21,18 +21,18 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: 準備
+    - name: Set up (準備)
       shell: bash
       run: |
-        node -e 'const [a, b] = process.versions.node.split(".").map(Number); if (a < 22 || (a === 22 && b < 18)) { console.log(`::error::Masugrid には Node.js 22.18 以上が必要です(今は ${process.versions.node})。前の手順に actions/setup-node を足してください`); process.exit(1); }'
+        node -e 'const [a, b] = process.versions.node.split(".").map(Number); if (a < 22 || (a === 22 && b < 18)) { console.log(`::error::Masugrid には Node.js 22.18 以上が必要です(今は ${process.versions.node})。前の手順に actions/setup-node を足してください%0AMasugrid needs Node.js 22.18 or later (this is ${process.versions.node}). Add actions/setup-node before this step`); process.exit(1); }'
         # 日本語のフォントがないと、図の文字が四角になる
         if [ "$RUNNER_OS" = Linux ] && [ -z "$(fc-list :lang=ja family)" ]; then
           font() { sudo apt-get install -y -qq fonts-ipafont-gothic >/dev/null; }
-          font || { sudo apt-get update -qq && font; } || { echo "::error::日本語のフォントを入れられませんでした"; exit 1; }
+          font || { sudo apt-get update -qq && font; } || { echo "::error::日本語のフォントを入れられませんでした%0ACould not install a Japanese font"; exit 1; }
         fi
         cd "$GITHUB_ACTION_PATH"
         npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
-    - name: 変換
+    - name: Convert (変換)
       id: convert
       shell: bash
       env:

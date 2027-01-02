@@ -50,7 +50,7 @@ export function parseSpec(source: string, check: (masugrid: unknown) => void = (
     let parsed: unknown;
     // failsafe にすると値がすべて文字列になり、版の「1.10」が 1.1 に変わらない
     try { parsed = parseYaml(first.value, { schema: "failsafe" }); }
-    catch (e) { throw new SpecError(`front matter を読めません: ${(e as Error).message}`); }
+    catch (e) { throw new SpecError(`front matter を読めません: ${(e as Error).message}`, `Can't read the front matter: ${(e as Error).message}`); }
     if (isMap(parsed)) meta = parsed;
   }
   check(meta.masugrid);

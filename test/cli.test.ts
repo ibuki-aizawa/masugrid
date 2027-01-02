@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const cli = new URL("../src/cli.ts", import.meta.url).pathname;
-const exec = (...args: string[]) => new Promise<{ code: number; out: string; err: string }>((done) =>
-  execFile(process.execPath, [cli, ...args], (e, out, err) => done({ code: e ? Number(e.code) : 0, out, err })));
+const exec = (...args: string[]) => execIn({}, ...args);
+/** lang は PC の言語 */
+const execIn = ({ lang }: { lang?: string }, ...args: string[]) => new Promise<{ code: number; out: string; err: string }>((done) =>
+  execFile(process.execPath, [cli, ...args], { env: lang ? { ...process.env, LC_ALL: lang, LANG: lang } : process.env }, (e, out, err) => done({ code: e ? Number(e.code) : 0, out, err })));
 
 test("入力と同じ場所に xlsx を作り、テーマは今いる場所から探す", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spec-"));
@@ -24,6 +26,19 @@ test("誤りは、説明だけを出して 1 で終わる", async () => {
     assert.equal(r.code, 1);
     assert.doesNotMatch(r.err, /\n\s+at /);
   }
+});
+test("PC が日本語なら、いつも日本語で知らせる。ほかの言語の PC では、使い方は英語になり、注意とエラーは原稿に合わせる", async () => {
+  const [ja, en] = ["ja_JP.UTF-8", "en_US.UTF-8"];
+  assert.match((await execIn({ lang: ja }, "-h")).out, /^使い方: masugrid/);
+  assert.match((await execIn({ lang: en }, "-h")).out, /^Usage: masugrid/);
+  assert.match((await execIn({ lang: en })).err, /^Usage: masugrid/);
+  assert.match((await execIn({ lang: en }, "a.xlsx", "-o", "a.xlsx")).err, /^The input and output are the same file/);
+  const dir = await mkdtemp(join(tmpdir(), "spec-"));
+  const file = async (name: string, text: string) => { await writeFile(join(dir, name), text); return join(dir, name); };
+  const [english, japanese] = [await file("e.md", '# A\n\n<img src="a">\n'), await file("j.md", '# 章\n\n<img src="a">\n')];
+  assert.match((await execIn({ lang: en }, english)).err, /^Warning: Line 3: HTML was ignored/);
+  assert.match((await execIn({ lang: en }, japanese)).err, /^注意: 3 行目: HTML は無視しました/);
+  assert.match((await execIn({ lang: ja }, english)).err, /^注意: 3 行目: HTML は無視しました/);
 });
 test("原稿の masugrid の版が合わなければ、Excel を作らずに 1 で終わる", async () => {
   const md = join(await mkdtemp(join(tmpdir(), "spec-")), "a.md");

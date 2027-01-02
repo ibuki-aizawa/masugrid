@@ -1,7 +1,7 @@
 // Markdown の表から、セルの結合と、何行目までが見出しかを読み取る。
 import type { Table, TableCell } from "mdast";
 import { toString } from "mdast-util-to-string";
-import { SpecError } from "./error.ts";
+import { SpecError, type Warn } from "./error.ts";
 
 /** 結合した範囲。結合していないセルは 1 × 1。位置は表の中での行と列 */
 export interface Area { row: number; col: number; rows: number; cols: number }
@@ -20,7 +20,7 @@ const LEFT = "<<", UP = "^^";
 const MAX_HEADS = 4;
 
 /** headless は、上の見出しを使わない表。Markdown の決まりで書いただけの、空の1行目を除く */
-export function readTable(n: Table, warn: (message: string) => void = () => {}, headless = false): TableShape {
+export function readTable(n: Table, warn: Warn = () => {}, headless = false): TableShape {
   const count = n.children[0]!.children.length;
   let rows = n.children.map((r) => Array.from({ length: count }, (_, i) => r.children[i]));
   if (headless && rows.length > 1 && rows[0]!.every((c) => !c?.children.length)) rows = rows.slice(1);
@@ -39,7 +39,7 @@ export function readTable(n: Table, warn: (message: string) => void = () => {}, 
       const m = mark(cell);
       const from = m === LEFT ? areas[y]![x - 1] : m === UP ? areas[y - 1]?.[x] : undefined;
       // 結合を知らずに書いた演算子の表などでも、変換を止めない
-      if (m && !from) warn(`${lineOf(y)} 行目: 「${m}」の${m === LEFT ? "左" : "上"}に、結合する相手のセルがないため、文字のまま出しました。文字として出すときは「\\${m}」と書いてください`);
+      if (m && !from) warn(`${lineOf(y)} 行目: 「${m}」の${m === LEFT ? "左" : "上"}に、結合する相手のセルがないため、文字のまま出しました。文字として出すときは「\\${m}」と書いてください`, `Line ${lineOf(y)}: there is no cell ${m === LEFT ? "to the left of" : "above"} "${m}" to merge with, so it is shown as text. To show it as text, write "\\${m}"`);
       const area = from ?? { row: y, col: x, rows: 1, cols: 1 };
       area.rows = Math.max(area.rows, y - area.row + 1);
       area.cols = Math.max(area.cols, x - area.col + 1);
@@ -48,7 +48,7 @@ export function readTable(n: Table, warn: (message: string) => void = () => {}, 
   }
   for (const a of new Set(areas.flat())) {
     for (let y = a.row; y < a.row + a.rows; y++) for (let x = a.col; x < a.col + a.cols; x++) {
-      if (areas[y]![x] !== a) throw new SpecError(`${lineOf(y)} 行目: 結合した範囲が長方形になりません。「${LEFT}」と「${UP}」の位置を見直してください`);
+      if (areas[y]![x] !== a) throw new SpecError(`${lineOf(y)} 行目: 結合した範囲が長方形になりません。「${LEFT}」と「${UP}」の位置を見直してください`, `Line ${lineOf(y)}: the merged cells don't form a rectangle. Check where "${LEFT}" and "${UP}" are`);
     }
   }
 

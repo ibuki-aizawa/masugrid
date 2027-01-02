@@ -27,7 +27,7 @@ export function classesOf(attributes: string): string[] {
 /** セクションの名前。class がなければ undefined */
 function nameOf(attributes: string, line: number): string | undefined {
   const names = classesOf(attributes);
-  if (names.length > 1) throw new SpecError(`${line} 行目: <section> の class に書ける名前は1つです: ${names.join("、")}`);
+  if (names.length > 1) throw new SpecError(`${line} 行目: <section> の class に書ける名前は1つです: ${names.join("、")}`, `Line ${line}: a <section> can have only one class name: ${names.join(", ")}`);
   return names[0];
 }
 
@@ -57,7 +57,7 @@ export function splitSections(body: RootContent[]): Part[] {
         const text = raw.trim(), line = lineAt(at);
         at += raw.length + 1;
         if (!text) continue;
-        if (!open || !INSERT.test(text)) throw new SpecError(`${line} 行目: <section> と </section> の次には、空の行を入れてください。空の行がないと、続く見出しや表を Markdown として読めません`);
+        if (!open || !INSERT.test(text)) throw new SpecError(`${line} 行目: <section> と </section> の次には、空の行を入れてください。空の行がないと、続く見出しや表を Markdown として読めません`, `Line ${line}: put a blank line after <section> and </section>. Without it, the heading or table that follows is not read as Markdown`);
         add({ type: "paragraph", children: [{ type: "text", value: text }], position: { start: { line, column: 1 }, end: { line, column: text.length + 1 } } } satisfies Paragraph);
       }
     };
@@ -70,7 +70,7 @@ export function splitSections(body: RootContent[]): Part[] {
         else if (open) { open = undefined; parts.push({ line: lineAt(t.at), nodes: [] }); }
       } else if (!t.name) plain++;
       else {
-        if (open) throw new SpecError(`${lineAt(t.at)} 行目: セクションの中に、別のセクションは書けません。${open.line} 行目の <section class="${open.name}"> を、先に </section> で閉じてください`);
+        if (open) throw new SpecError(`${lineAt(t.at)} 行目: セクションの中に、別のセクションは書けません。${open.line} 行目の <section class="${open.name}"> を、先に </section> で閉じてください`, `Line ${lineAt(t.at)}: a section can't contain another section. Close the <section class="${open.name}"> on line ${open.line} with </section> first`);
         open = { name: t.name, line: lineAt(t.at), nodes: [] };
         plain = 0;
         parts.push(open);
@@ -80,7 +80,7 @@ export function splitSections(body: RootContent[]): Part[] {
   }
   if (open) {
     const stray = strayClose(open.nodes, "section");
-    throw new SpecError(`${open.line} 行目: <section class="${open.name}"> が閉じられていません。${stray ? `${stray} 行目の </section> は、字下げをせずに、単独の行に書いてください` : "</section> を書いてください"}`);
+    throw new SpecError(`${open.line} 行目: <section class="${open.name}"> が閉じられていません。${stray ? `${stray} 行目の </section> は、字下げをせずに、単独の行に書いてください` : "</section> を書いてください"}`, `Line ${open.line}: <section class="${open.name}"> is not closed. ${stray ? `Put the </section> on line ${stray} on a line of its own, with no indent` : "Add </section>"}`);
   }
   return parts.filter((p) => p.name || p.nodes.length);
 }

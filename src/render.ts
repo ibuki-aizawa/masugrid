@@ -6,7 +6,7 @@ import { toString } from "mdast-util-to-string";
 import { markBlocks } from "./block.ts";
 import { drawCover } from "./cover.ts";
 import { fillCtrf, loadCtrf } from "./ctrf.ts";
-import { SpecError } from "./error.ts";
+import { SpecError, type Lang, type Warn } from "./error.ts";
 import { Grid, type Rect } from "./grid.ts";
 import { FIELDS, parseSpec, type Doc } from "./parse.ts";
 import { drawnSheets } from "./parts.ts";
@@ -16,10 +16,11 @@ import { readTable, sideHeads, type Area } from "./table.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
 import { BLOCK_PARTS, merge, RESERVED, resolveTheme, SECTION_PARTS, type LoadFile, type Theme } from "./theme.ts";
 import { checkVersion } from "./version.ts";
+import { languageOf, WORDS } from "./words.ts";
 import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
 
 export interface DiagramSource { code: string; line: number }
-export interface Diagram { data: Uint8Array; width: number; height: number; title: string; alt: string }
+export interface Diagram { data: Uint8Array; width: number; height: number; title: string; /** 図の説明。空なら、図の種類を入れる */ alt: string }
 
 export interface ConvertOptions {
   /** テーマの名前、YAML のパス、または設定のまとまり。省略すると front matter の theme に従う */
@@ -30,7 +31,10 @@ export interface ConvertOptions {
   loadFile?: LoadFile;
   /** Mermaid を PNG にする。渡された順に、同じ数だけ返す */
   renderDiagrams?: (sources: DiagramSource[], theme: Theme["mermaid"]) => Promise<Diagram[]>;
-  onWarning?: (message: string) => void;
+  /** language は、message の言語 */
+  onWarning?: (message: string, language: Lang) => void;
+  /** 注意とエラーの言語。省略すると、原稿の言語に合わせる */
+  messages?: Lang;
   /** front matter の masugrid: に書かれた版が合わないとき、止めるか(stop)、注意だけにするか(warn)。省略すると止める */
   versionMismatch?: "stop" | "warn";
 }
@@ -41,29 +45,23 @@ const PAPER: Record<number, readonly [number, number]> = { 1: [8.5, 11], 8: [11.
 const SAFE_HEIGHT = 0.95;
 /** 字下げ1つ分の幅(px)の目安 */
 const INDENT = 10;
-/** [!NOTE] などのアラートの、テーマでの名前と見出し */
-const ALERTS = {
-  NOTE: { key: "note", label: "補足" }, TIP: { key: "tip", label: "ヒント" }, IMPORTANT: { key: "important", label: "重要" },
-  WARNING: { key: "warning", label: "警告" }, CAUTION: { key: "caution", label: "注意" },
-} as const;
-
 const total = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 /** 見出し。番号と文字は描く前に決め、grid と row と page は描いたときに決まる */
 interface TocEntry { depth: number; number: string; title: string; label: string; slug: string; listed: boolean; grid?: Grid; row: number; page: number }
 interface Column { label: string; width: number | null; align?: Style["h"] }
-/** 1つのセクションの見た目。テーマの sections に、目次と改訂履歴の決まった値を足したもの */
+/** 1つのセクションの見た目。テーマの sections に、目次、図と表の一覧、改訂履歴の決まった値を足したもの */
 type Look = Theme["sections"][string] & { columns?: Column[] };
 /** ページの土台。用紙と方眼、雛形のページ枠、本文を置く範囲 */
 interface Ground { layout: Layout; pageRows: number; left: number; width: number; frame?: TemplateSheet; bars: { header: string | undefined; footer: string | undefined } }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
 /** 番号の付いた図か表。grid と row は、描いたときに決まる */
-interface Numbered { kind: "図" | "表"; title: string; n: number; grid?: Grid; row: number }
+interface Numbered { kind: "figure" | "table"; title: string; n: number; grid?: Grid; row: number; /** grid の何ページ目か */ page: number }
 /** 文字の一部。to は、図や表の番号に置き換えた参照の行き先 */
 interface Piece extends Run { to?: Numbered }
 
-/** 本文の中の [図: 題名] と [表: 題名]。題名の中の角括弧は、対になっていればよい */
-const REFERENCE = /\[(図|表)\s*[:：]\s*((?:[^[\]]|\[[^[\]]*\])+)\]/g;
+/** 本文の中の [図: 題名] と [表: 題名]、[Figure: 題名] と [Table: 題名]。題名の中の角括弧は、対になっていればよい */
+const REFERENCE = /\[(図|表|Figure|Table)\s*[:：]\s*((?:[^[\]]|\[[^[\]]*\])+)\]/g;
 const isPageBreak = (n: RootContent) => n.type === "html" && /^<!--\s*pagebreak\s*-->$/i.test(n.value.trim());
 const isComment = (n: RootContent) => n.type === "html" && n.value.trim().startsWith("<!--");
 /** 見出しや表の文字を比べるときの形。改行や空白の違いは無視する */
@@ -74,7 +72,10 @@ class Renderer {
   readonly doc: Doc;
   /** いま描いている所のテーマ。セクションを描く間だけ、そのセクションの見た目を重ねたものになる */
   theme: Theme;
-  readonly warn: (m: string) => void;
+  readonly warn: Warn;
+  readonly words: typeof WORDS[Lang];
+  /** 行の終わりの改行を、いつも空白にするか */
+  readonly spaced: boolean;
   /** いま描いている所の土台。セクションを描く間だけ、そのセクションのものになる */
   ground: Ground;
   /** デフォルトの土台 */
@@ -105,13 +106,13 @@ class Renderer {
   /** 章ごとのシートの、いちばん新しい名前 */
   #chapter?: string;
   /** いま描いているセクションの列の指定 */
-  #columns?: { list: Column[]; found: Set<Column>; where: string };
+  #columns?: { list: Column[]; found: Set<Column>; where: { ja: string; en: string } };
   /** 下に空の行を足す表と、その行数 */
   #filled?: { node: RootContent | undefined; rows: number };
   /** 目次に、最後にページ番号を入れる処理 */
-  /** {{ toc }} を書いた場所と、載せる見出しの深さ */
-  readonly #inserts = new Map<RootContent, number>();
-  readonly #fills: ((pageOf: (e: TocEntry) => number) => void)[] = [];
+  readonly #fills: ((pageOf: (e: { grid?: Grid; page: number }) => number) => void)[] = [];
+  /** {{ toc }} などを書いた場所と、そこに置くもの */
+  readonly #inserts = new Map<RootContent, (g: Grid) => void>();
   #numbered: boolean;
   #slugger = new GithubSlugger();
   #names = new Set<string>();
@@ -122,20 +123,24 @@ class Renderer {
   /** 差し込みに使った、variables の外に書かれた項目 */
   #loose = new Set<string>();
 
-  constructor(doc: Doc, theme: Theme, template: Template | undefined, pictures: Map<RootContent, Picture | string>, warn: (m: string) => void) {
+  constructor(doc: Doc, theme: Theme, template: Template | undefined, pictures: Map<RootContent, Picture | string>, language: Lang, warn: Warn) {
     this.doc = doc;
     this.theme = theme;
     this.warn = warn;
+    this.words = WORDS[language];
+    this.spaced = language === "en";
     this.pictures = pictures;
     this.fixed = isFixedPitch(theme.text.font);
     const own = drawnSheets(theme), sheets = (template?.sheets ?? []).filter((s) => markerOf(s) && !own.frames.some((f) => f.name === s.name));
     this.drawn = new Set([own.cover, ...own.frames]);
     this.frames = [...own.frames, ...sheets];
-    this.coverSheet = own.cover ?? template?.sheets.find((s) => s.name === theme.labels.cover);
+    // 日本語の会社の様式に、英語の原稿を流し込むこともある
+    const covers = [...new Set([theme.labels.cover, ...(language === "en" ? [WORDS.ja.labels.cover] : [])])];
+    this.coverSheet = own.cover ?? covers.map((c) => template?.sheets.find((s) => s.name === c)).find(Boolean);
     // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になり、残りがなければデフォルトの枠はない
     const claimed = new Set(Object.values(theme.sections).map((x) => x.frame));
     const body = own.frames.find((s) => s.name === "default") ?? sheets.find((s) => !claimed.has(s.name));
-    if (template && !this.coverSheet && !body) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
+    if (template && !this.coverSheet && !body) throw new SpecError(`Excel の雛形に、${covers.map((c) => `「${c}」`).join("か")}という名前のシートも、{{body}} と書いたセルもありません`, `The Excel template has no sheet named ${covers.map((c) => `"${c}"`).join(" or ")} and no cell with {{body}}`);
     this.base = this.groundOf(body);
     this.ground = this.base;
 
@@ -167,12 +172,12 @@ class Renderer {
       const [row, col] = markerOf(s)!;
       left = col;
       width = s.merges.find((m) => m.row === row && m.col === col)?.cols ?? s.colPx.length - col * 2;
-      if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
-      if (width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
-      if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
+      if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`, `The columns of the template sheet "${s.name}" have different widths. On a sheet with {{body}}, make all columns the same width`);
+      if (width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`, `The body of the template sheet "${s.name}" is only ${width} cells wide. Merge the {{body}} cell across the width you want for the body`);
+      if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`, `Text below {{body}} on the template sheet "${s.name}" is not copied`);
       const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0), ...doc.body.map((n) => (n.data?.block && theme.blocks[n.data.block]?.text?.size) || 0));
-      if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`);
-      if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
+      if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`, `The {{body}} row on the template sheet "${s.name}" is too low for ${largest}pt text`);
+      if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`, `The paper size of the template sheet "${s.name}" is not supported, so A4 is used`);
       layout = {
         columns: s.colPx.length, cellW: s.colPx[0]!, cellH: s.rowPx[row]!, rowPx: s.rowPx.slice(0, row), titleRows: row,
         gridlines: s.gridlines, orientation: s.orientation, paper: PAPER[s.paper] ? s.paper : 9, margins: s.margins ?? page.margins,
@@ -192,7 +197,7 @@ class Renderer {
     } else if (frame && frame !== "default") {
       const own = this.frames.find((s) => s.name === frame);
       if (!own) {
-        throw new SpecError(`テーマの sections.${name}.frame の「${frame}」という名前の枠が、テーマの frames にも、Excel の雛形にもありません。${this.frames.length ? `使える名前は ${this.frames.map((s) => `「${s.name}」`).join("、")} です` : "frames に書くか、excelTemplate に、{{body}} と書いたセルのある雛形を指定してください"}`);
+        throw new SpecError(`テーマの sections.${name}.frame の「${frame}」という名前の枠が、テーマの frames にも、Excel の雛形にもありません。${this.frames.length ? `使える名前は ${this.frames.map((s) => `「${s.name}」`).join("、")} です` : "frames に書くか、excelTemplate に、{{body}} と書いたセルのある雛形を指定してください"}`, `Neither frames in the theme nor the Excel template has the frame "${frame}" given in sections.${name}.frame. ${this.frames.length ? `You can use ${this.frames.map((s) => `"${s.name}"`).join(", ")}` : "Add it to frames, or set excelTemplate to a template with a {{body}} cell"}`);
       }
       g = this.#ground(own);
     }
@@ -215,7 +220,7 @@ class Renderer {
   // ヘッダーの & は書式の記号なので重ねる。文字サイズの直後に数字が続くと混ざるため空白を挟む
   bar(b: Theme["header"]): string {
     return ([["L", b.left], ["C", b.center], ["R", b.right]] as const)
-      .map(([k, v]) => [k, this.fill(v, { page: "&P", pages: "&N" }, amp).trim()]).filter(([, v]) => v).map(([k, v]) => `&${k}&"${this.theme.text.font},標準"&9 ${v}`).join("");
+      .map(([k, v]) => [k, this.fill(v, { page: "&P", pages: "&N" }, amp).trim()]).filter(([, v]) => v).map(([k, v]) => `&${k}&"${this.theme.text.font},${this.words.regular}"&9 ${v}`).join("");
   }
   raw(v: string | undefined): string | undefined { return v && this.fill(v, { page: "&P", pages: "&N" }, amp); }
 
@@ -240,11 +245,11 @@ class Renderer {
     for (const p of this.doc.parts) walk(p.nodes, p.name === undefined ? undefined : this.look(p.name));
   }
 
-  /** セクションの見た目。目次と改訂履歴は、テーマに書かれていなくても決まった形がある */
+  /** セクションの見た目。目次、図と表の一覧、改訂履歴は、テーマに書かれていなくても決まった形がある */
   look(name: string): Look {
     const { labels, revisions, sections } = this.theme;
     const own: Look = Object.hasOwn(sections, name) ? sections[name]! : {};
-    if (name === "toc") return { title: labels.toc, numbering: false, toc: false, ...own };
+    if (name === "toc" || name === "figures" || name === "tables") return { title: labels[name], numbering: false, toc: false, ...own };
     if (name === "revisions") return { title: labels.revisions, numbering: false, toc: false, columns: revisions.columns ?? undefined, rows: revisions.rows, ...own };
     return own;
   }
@@ -275,15 +280,15 @@ class Renderer {
   number(nodes: RootContent[]): void {
     const add = (node: RootContent, kind: Numbered["kind"], title: string) => {
       const n = [...this.numbered.values()].filter((x) => x.kind === kind).length + 1;
-      this.numbered.set(node, { kind, title, n, row: 0 });
+      this.numbered.set(node, { kind, title, n, row: 0, page: 0 });
     };
     nodes.forEach((n, i) => {
       const picture = this.pictures.get(n);
-      if (picture !== undefined) { if (typeof picture !== "string" && picture.caption) add(n, "図", picture.caption); }
+      if (picture !== undefined) { if (typeof picture !== "string" && picture.caption) add(n, "figure", picture.caption); }
       else if (n.type === "table") {
         const before = nodes[i - 1];
-        const title = before?.type === "paragraph" && /^表\s*[:：]\s*(\S.*)$/s.exec(joinLines(toString(before, { includeHtml: false })))?.[1];
-        if (title) { add(n, "表", title.trim()); this.titles.add(before); }
+        const title = before?.type === "paragraph" && /^(?:表|Table)\s*[:：]\s*(\S.*)$/s.exec(this.join(toString(before, { includeHtml: false })))?.[1];
+        if (title) { add(n, "table", title.trim()); this.titles.add(before); }
       } else if ("children" in n && n.type !== "footnoteDefinition") this.number(n.children as RootContent[]);
     });
   }
@@ -291,33 +296,36 @@ class Renderer {
   /** 図や表に付ける「図 1  題名」 */
   caption({ kind, title, n }: Numbered): string {
     const { figure, table } = this.theme.labels;
-    return (kind === "図" ? figure : table).replaceAll("{n}", String(n)).replaceAll("{text}", () => title);
+    return (kind === "figure" ? figure : table).replaceAll("{n}", String(n)).replaceAll("{text}", () => title);
   }
 
   /** 本文の参照に入れる「図 1」。テーマの書き方から、題名とその手前の区切りを除く */
   shortName({ kind, title, n }: Numbered): string {
-    const label = kind === "図" ? this.theme.labels.figure : this.theme.labels.table;
-    if (!label.includes("{n}")) return `「${title}」`;
+    const label = kind === "figure" ? this.theme.labels.figure : this.theme.labels.table;
+    if (!label.includes("{n}")) return this.words.quoted(title);
     const [before, after = ""] = label.split("{text}", 2) as [string, string?];
     return (before.includes("{n}") ? before.replace(/[\s:：.．、,|/–—(（[「『【-]+$/, "") : after).trim().replaceAll("{n}", String(n));
   }
 
+  /** 同じ注意は1回だけ出す */
+  once(ja: string, en: string): void { if (!this.#warned.has(ja)) this.warn(ja, en); this.#warned.add(ja); }
+
   /** [図: 題名] と [表: 題名] を番号に置き換える。行き先のないものは、書かれたまま残す */
   refer(text: string, style: Omit<Run, "text">, line = 0): Piece[] {
     const key = (s: string) => s.normalize("NFKC").replace(/\s/g, "");
-    const warn = (m: string) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); }; // 行数を数えるときと描くときの2回通る
+    const warn: Warn = (m, en) => this.once(m, en); // 行数を数えるときと描くときの2回通る
     const out: Piece[] = [];
     let at = 0;
     for (const m of text.matchAll(REFERENCE)) {
-      const [kind, title] = [m[1]!, m[2]!.trim()];
+      const [word, title] = [m[1]!, m[2]!.trim()], kind = word === "図" || word === "Figure" ? "figure" : "table", name = kind === "figure" ? "図" : "表";
       const [to, twin] = [...this.numbered.values()].filter((x) => x.kind === kind && key(x.title) === key(title));
-      if (!to) { warn(`${line} 行目: 参照先の${kind}がありません: [${kind}: ${title}]。${kind === "図" ? "図の説明(Mermaid の accTitle か、画像の説明)" : "表のすぐ前に書いた「表: 題名」の題名"}と同じ文字にしてください`); continue; }
-      if (twin) warn(`${line} 行目: 「${title}」という題名の${kind}が2つ以上あるため、最初の${kind}を指しました`);
+      if (!to) { warn(`${line} 行目: 参照先の${name}がありません: [${word}: ${title}]。${kind === "figure" ? "図の説明(Mermaid の accTitle か、画像の説明)" : "表のすぐ前に書いた「表: 題名」の題名"}と同じ文字にしてください`, `Line ${line}: there is no ${kind} called "${title}" for [${word}: ${title}]. Use the same text as ${kind === "figure" ? "the title of the figure (accTitle in Mermaid, or the description of the image)" : "the title in \"Table: title\" right before the table"}`); continue; }
+      if (twin) warn(`${line} 行目: 「${title}」という題名の${name}が2つ以上あるため、最初の${name}を指しました`, `Line ${line}: more than one ${kind} is called "${title}", so this points to the first one`);
       out.push({ ...style, text: text.slice(at, m.index) }, { ...style, text: this.shortName(to), to });
       at = m.index + m[0].length;
     }
     const rest = text.slice(at);
-    if (/\[(図|表)\s*[:：][^\]]*$/.test(rest)) warn(`${line} 行目: [図: 題名] や [表: 題名] の中では、太字やコードなどの書式を使えません。文字だけで書いてください`);
+    if (/\[(図|表|Figure|Table)\s*[:：][^\]]*$/.test(rest)) warn(`${line} 行目: [図: 題名] や [表: 題名] の中では、太字やコードなどの書式を使えません。文字だけで書いてください`, `Line ${line}: [Figure: title] and [Table: title] can't contain bold, code or other formatting. Use plain text`);
     return [...out, { ...style, text: rest }];
   }
 
@@ -334,7 +342,7 @@ class Renderer {
       const value = extra[key] ?? this.doc.fields[key];
       if (value === undefined && !FIELDS.has(key) && !this.#missing.has(key)) {
         this.#missing.add(key);
-        this.warn(`{{${key}}} に入れる文字が front matter の variables にありません。空にしました`);
+        this.warn(`{{${key}}} に入れる文字が front matter の variables にありません。空にしました`, `There is no text for {{${key}}} in variables in the front matter, so it is left empty`);
       }
       if (!(key in extra) && this.doc.loose.has(key)) this.#loose.add(key);
       return key in extra ? value! : escape(value ?? "");
@@ -381,10 +389,15 @@ class Renderer {
 
   // ---- 文字
 
+  /** Markdown の改行は空白扱い。ただし和文どうしの間に空白は入れない */
+  join(s: string): string {
+    return s.replace(/([^\n])\n([^\n])/gu, (_, a: string, b: string) => (this.spaced || (/[\u0000-\u024f]/.test(a) && /[\u0000-\u024f]/.test(b)) ? `${a} ${b}` : a + b));
+  }
+
   runs(nodes: PhrasingContent[], style: Omit<Run, "text"> = {}): Piece[] {
     return nodes.flatMap((n): Piece[] => {
       switch (n.type) {
-        case "text": return this.refer(joinLines(n.value), style, n.position?.start.line);
+        case "text": return this.refer(this.join(n.value), style, n.position?.start.line);
         case "strong": return this.runs(n.children, { ...style, bold: true });
         case "emphasis": return this.runs(n.children, { ...style, italic: true });
         case "delete": return this.runs(n.children, { ...style, strike: true });
@@ -395,17 +408,17 @@ class Renderer {
           const label = this.runs(n.children, { ...style, color: this.theme.link.color, underline: true }).map(({ to: _, ...r }) => r);
           // セルの一部だけをリンクにすることはできないので、紙でも分かるように URL を添える
           return !this.theme.link.showUrl || url.startsWith("#") || !url || plain(label) === url || `mailto:${plain(label)}` === url
-            ? label : [...label, { ...style, text: `（${url}）` }];
+            ? label : [...label, { ...style, text: this.words.url(url) }];
         }
         case "image": case "imageReference":
-          this.warn(`${n.position?.start.line} 行目: 文の途中の画像は貼れません。前後に空行を入れてください`);
-          return [{ ...style, text: `[画像: ${n.alt ?? ""}]` }];
+          this.warn(`${n.position?.start.line} 行目: 文の途中の画像は貼れません。前後に空行を入れてください`, `Line ${n.position?.start.line}: an image in the middle of text can't be placed. Put blank lines before and after it`);
+          return [{ ...style, text: this.words.image(n.alt ?? "") }];
         case "html":
           if (/^<br\s*\/?>$/i.test(n.value)) return [{ ...style, text: "\n" }];
-          if (!n.value.startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました: ${n.value}`);
+          if (!n.value.startsWith("<!--")) this.warn(`${n.position?.start.line} 行目: HTML は無視しました: ${n.value}`, `Line ${n.position?.start.line}: HTML was ignored: ${n.value}`);
           return [];
         case "footnoteReference":
-          this.warn(`${n.position?.start.line} 行目: 脚注にはまだ対応していません`);
+          this.warn(`${n.position?.start.line} 行目: 脚注にはまだ対応していません`, `Line ${n.position?.start.line}: footnotes are not supported yet`);
           return [{ ...style, text: `[${n.identifier}]` }];
         default: return [];
       }
@@ -437,7 +450,7 @@ class Renderer {
   }
 
   block(g: Grid, n: RootContent, next: RootContent | undefined, col: number, cols: number): void {
-    if (this.#inserts.has(n)) return this.contents(g, this.#inserts.get(n)!);
+    if (this.#inserts.has(n)) return this.#inserts.get(n)!(g);
     const picture = this.pictures.get(n);
     if (picture !== undefined) return this.figure(g, picture, col, cols, this.numbered.get(n));
     switch (n.type) {
@@ -454,12 +467,12 @@ class Renderer {
         return;
       case "html":
         if (isPageBreak(n)) g.pageBreak();
-        else if (!isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
+        else if (!isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`, `Line ${n.position?.start.line}: HTML was ignored`);
         return;
       case "footnoteDefinition":
         this.text(g, col, cols, [{ text: `[${n.identifier}] ${toString(n)}` }]);
         return;
-      default: this.warn(`${n.position?.start.line} 行目: ${n.type} には対応していません`);
+      default: this.warn(`${n.position?.start.line} 行目: ${n.type} には対応していません`, `Line ${n.position?.start.line}: ${n.type} is not supported`);
     }
   }
 
@@ -524,7 +537,7 @@ class Renderer {
   }
 
   table(g: Grid, n: Table, col: number, cols: number): void {
-    const { cells, areas, heads } = readTable(n, (m) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); }, this.theme.table.head === "left");
+    const { cells, areas, heads } = readTable(n, (ja, en) => this.once(ja, en), this.theme.table.head === "left");
     const rows = cells.map((r) => r.map((c) => (c ? this.runs(c.children) : [])));
     const align = n.align?.map((a) => a ?? undefined) ?? [];
     const filled = this.#filled?.node === n ? this.#filled.rows : 0;
@@ -542,7 +555,7 @@ class Renderer {
   }
 
   /** 表を描く。上を見出しにする表では、rows の先頭の heads 行が見出し。areas は結合の範囲で、省略すると結合なし。widths が null の列の幅は、中身に合わせる */
-  rows(g: Grid, rows: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { heads?: number; areas?: Area[][]; widths?: (number | null)[]; widest?: number; where?: string; numbered?: Numbered; atLeast?: number } = {}): void {
+  rows(g: Grid, rows: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { heads?: number; areas?: Area[][]; widths?: (number | null)[]; widest?: number; where?: { ja: string; en: string }; numbered?: Numbered; atLeast?: number } = {}): void {
     const { numbered, atLeast = 0 } = options;
     const areas = options.areas ?? rows.map((r, row) => r.map((_, i) => ({ row, col: i, rows: 1, cols: 1 })));
     const look = this.theme.table;
@@ -556,7 +569,7 @@ class Renderer {
     const given = options.widths ?? runs[0]!.map(() => null);
     const free = given.flatMap((w, i) => (w === null ? [i] : []));
     const rest = cols - given.reduce<number>((a, w) => a + (w ?? 0), 0);
-    if (free.length < given.length && rest < free.length) throw new SpecError(`${options.where} の width の合計が大きすぎて、表が ${cols} マスの幅に入りません。小さくするか、なしにしてください`);
+    if (free.length < given.length && rest < free.length) throw new SpecError(`${options.where?.ja} の width の合計が大きすぎて、表が ${cols} マスの幅に入りません。小さくするか、なしにしてください`, `The widths in ${options.where?.en} add up to too much, so the table doesn't fit in ${cols} cells. Make them smaller, or leave them out`);
     const widest = free.indexOf(options.widest ?? -1);
     const shared = free.length ? this.columnWidths(alone.map((r) => free.map((i) => r[i]!)), rest, widest < 0 ? undefined : widest, free.filter((i) => i < sides).length) : [];
     const widths = given.map((w, i) => w ?? shared[free.indexOf(i)]!);
@@ -617,7 +630,7 @@ class Renderer {
     const labelRows = label ? Math.min(this.lines(label, cols), 6) : 0;
     const [top] = blocks;
     g.need(labelRows + total(sizes(0, heads)) + (top ? total(sizes(top.from, top.whole ? top.to : top.from + 1)) : 0));
-    if (numbered) Object.assign(numbered, { grid: g, row: g.row });
+    if (numbered) Object.assign(numbered, { grid: g, row: g.row, page: g.page });
     if (label) {
       g.put({ row: g.row, col, rows: labelRows, cols }, label, { h: "center", wrap: true });
       g.row += labelRows;
@@ -641,7 +654,7 @@ class Renderer {
   /** 表の列幅をマスの数で決める。合計は必ず cols になる。余った幅は widest の列、指定がなければいちばん長い列に渡す。左に見出しの列が sides 列あるときは、残りの列で等しく分ける */
   columnWidths(rows: Run[][][], cols: number, widest?: number, sides = 0): number[] {
     const count = rows[0]!.length;
-    if (count > cols) throw new SpecError(`列が ${count} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
+    if (count > cols) throw new SpecError(`列が ${count} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`, `A table with ${count} columns doesn't fit in ${cols} cells. Set page.orientation to landscape in the theme, or increase page.columns`);
     const em = this.theme.text.size * 96 / 72;
     const pad = 6 + this.theme.table.indent * INDENT;
     const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + pad) / this.layout.cellW));
@@ -682,11 +695,11 @@ class Renderer {
     const p = children[0];
     const t = p?.type === "paragraph" ? p.children[0] : undefined;
     const alert = t?.type === "text" ? /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/.exec(t.value) : null;
-    const kind = alert?.[1] as keyof typeof ALERTS | undefined;
-    const colors = kind && alerts[ALERTS[kind].key];
+    const kind = alert?.[1] ?.toLowerCase() as keyof Theme["alerts"] | undefined;
+    const colors = kind && alerts[kind];
     const start = g.row;
     if (alert && kind && p?.type === "paragraph" && t?.type === "text") {
-      this.text(g, col + 1, cols - 1, [{ text: ALERTS[kind].label, bold: true, ...(colors?.color && { color: colors.color }) }]);
+      this.text(g, col + 1, cols - 1, [{ text: this.words.alerts[kind], bold: true, ...(colors?.color && { color: colors.color }) }]);
       const rest = [{ ...t, value: t.value.slice(alert[0].length) }, ...p.children.slice(1)];
       children = [...(toString(rest) ? [{ ...p, children: rest }] : []), ...children.slice(1)];
     }
@@ -709,7 +722,7 @@ class Renderer {
     const label = numbered && this.caption(numbered);
     const captionRows = label ? Math.min(this.lines(label, cols), 6) : 0;
     g.need(rows + captionRows);
-    if (numbered) Object.assign(numbered, { grid: g, row: g.row });
+    if (numbered) Object.assign(numbered, { grid: g, row: g.row, page: g.page });
     const { cellW } = this.layout;
     const left = (cols * cellW - width) / 2;
     g.pictures.push({ row: g.row, col: col + Math.floor(left / cellW), offsetX: left % cellW, width, height, data: p.data, ext: p.ext, alt: p.alt });
@@ -755,12 +768,18 @@ class Renderer {
     if (head) Object.assign(e!, { grid: g, row: g.row + 1, page: 0 });
 
     this.#part = part;
-    this.#columns = look.columns && { list: look.columns, found: new Set(), where: `テーマの sections.${part.name}.columns` };
+    this.#columns = look.columns && { list: look.columns, found: new Set(), where: { ja: `テーマの sections.${part.name}.columns`, en: `sections.${part.name}.columns in the theme` } };
     this.#filled = { node: nodes.findLast((n) => n.type === "table"), rows: look.rows ?? 0 };
     for (const n of nodes) {
       const key = insertOf(n);
-      if (key === "toc") this.#inserts.set(n, look.depth ?? this.theme.sheets.tocDepth);
-      else if (key) this.warn(`${n.position?.start.line} 行目: {{ ${key} }} という差し込みはありません。${key === "revisions" ? "改訂履歴は、セクションの中に表で書いてください" : key === "ctrf" ? "front matter の ctrf にテスト結果のファイルを書くと、件数の表になります" : "使えるのは {{ toc }} と {{ ctrf }} です"}`);
+      if (key === "toc") this.#inserts.set(n, (g) => this.contents(g, look.depth ?? this.theme.sheets.tocDepth));
+      else if (key === "figures" || key === "tables") this.#inserts.set(n, (g) => this.captions(g, key === "figures" ? "figure" : "table", n.position!.start.line));
+      else if (key) {
+        const [ja, en] = key === "revisions" ? ["改訂履歴は、セクションの中に表で書いてください", "Write the revision history as a table in the section"]
+          : key === "ctrf" ? ["front matter の ctrf にテスト結果のファイルを書くと、件数の表になります", "It becomes a table of counts when ctrf in the front matter has a test result file"]
+          : ["使えるのは {{ toc }}、{{ figures }}、{{ tables }}、{{ ctrf }} です", "You can use {{ toc }}, {{ figures }}, {{ tables }} and {{ ctrf }}"];
+        this.warn(`${n.position?.start.line} 行目: {{ ${key} }} という差し込みはありません。${ja}`, `Line ${n.position?.start.line}: there is no {{ ${key} }}. ${en}`);
+      }
     }
     // 題のあるページは、改訂履歴と同じように左端から置く。見出しのあるページは、本文と同じように1マス下げる
     if (title) this.title(g, title); else g.row++;
@@ -770,11 +789,11 @@ class Renderer {
     this.grids.push(g);
 
     const lost = this.#columns?.list.filter((c) => !this.#columns!.found.has(c)) ?? [];
-    if (lost.length) this.warn(`${part.line} 行目: <section class="${part.name}"> の表に、テーマの columns に書かれた列がありません: ${lost.map((c) => c.label.replaceAll("\n", "")).join("、")}`);
+    if (lost.length) this.warn(`${part.line} 行目: <section class="${part.name}"> の表に、テーマの columns に書かれた列がありません: ${lost.map((c) => c.label.replaceAll("\n", "")).join("、")}`, `Line ${part.line}: the tables in <section class="${part.name}"> don't have these columns from columns in the theme: ${lost.map((c) => c.label.replaceAll("\n", "")).join(", ")}`);
     if (RESERVED.get(part.name) === "held") {
-      this.warn(`${part.line} 行目: 「${part.name}」は、これから働きを付けるために空けてある名前です。いまはデフォルトと同じように出力しますが、ほかの名前にしてください`);
+      this.warn(`${part.line} 行目: 「${part.name}」は、これから働きを付けるために空けてある名前です。いまはデフォルトと同じように出力しますが、ほかの名前にしてください`, `Line ${part.line}: "${part.name}" is a name kept for future use. It looks like the default for now, but use another name`);
     } else if (!RESERVED.has(part.name) && !Object.hasOwn(this.theme.sections, part.name)) {
-      this.warn(`${part.line} 行目: テーマの sections に「${part.name}」がないため、<section class="${part.name}"> はデフォルトと同じ見た目にしました`);
+      this.warn(`${part.line} 行目: テーマの sections に「${part.name}」がないため、<section class="${part.name}"> はデフォルトと同じ見た目にしました`, `Line ${part.line}: the theme has no "${part.name}" in sections, so <section class="${part.name}"> looks like the default`);
     }
     this.#part = this.#columns = this.#filled = undefined;
   }
@@ -798,9 +817,9 @@ class Renderer {
     const g = new Grid(this.claim(labels.cover), { ...layout, rowPx: undefined, titleRows: 0 }, rows);
     drawCover(g, {
       theme, columns: layout.columns, rows,
-      title: d.title || "無題", subtitle: d.subtitle, client: d.client, author: d.author, date: d.date,
+      title: d.title || this.words.untitled, subtitle: d.subtitle, client: d.client, author: d.author, date: d.date,
       version: d.version && this.fill(labels.version), documentId: d.documentId, documentIdLine: d.documentId && this.fill(labels.documentId),
-      approval: d.approval ?? look.approval, lines: (v, cols, size) => this.lines(v, cols, size), box: () => this.box(),
+      approval: d.approval ?? look.approval, lines: (v, cols, size) => this.lines(v, cols, size), box: () => this.box(), stampDate: this.words.stampDate,
     });
     return g;
   }
@@ -826,13 +845,13 @@ class Renderer {
       ({ label, field: ["version", "date", "author", "description"][i]!, width: null, align: i < 3 ? "center" as const : "left" as const }));
     const list = this.doc.revisions;
     for (const c of own ?? []) {
-      if (c.field !== "no" && !list.some((r) => r[c.field])) this.warn(`改訂履歴の「${c.label.replaceAll("\n", "")}」の列は空になります。原稿の revisions に ${c.field} を書いてください`);
+      if (c.field !== "no" && !list.some((r) => r[c.field])) this.warn(`改訂履歴の「${c.label.replaceAll("\n", "")}」の列は空になります。原稿の revisions に ${c.field} を書いてください`, `The "${c.label.replaceAll("\n", "")}" column of the revision history is empty. Add ${c.field} to revisions in the manuscript`);
     }
     const cell = (text: string): Run[] => [{ text }];
     const head = columns.map((c) => cell(c.label));
     const body = list.map((r, i) => columns.map((c) => cell(r[c.field] || (c.field === "no" ? String(i + 1) : ""))));
     this.rows(g, [head, ...body], this.left, this.width, columns.map((c) => c.align), {
-      widths: columns.map((c) => c.width), widest: columns.findIndex((c) => c.field === "description"), where: "テーマの revisions.columns", atLeast,
+      widths: columns.map((c) => c.width), widest: columns.findIndex((c) => c.field === "description"), where: { ja: "テーマの revisions.columns", en: "revisions.columns in the theme" }, atLeast,
     });
     return g;
   }
@@ -849,25 +868,41 @@ class Renderer {
 
   /** 目次を置く。ページ番号は、全部のシートを描いてから入れる */
   contents(grid: Grid, depth: number): void {
+    this.entries(grid, this.toc.filter((x) => x.listed && x.depth <= depth).map((e) => ({ e, label: e.label, indent: e.depth - 1, bold: e.depth === 1 })));
+  }
+
+  /** 題名、点線、ページ番号の行を並べる。太字の行の前は1行空ける */
+  entries(grid: Grid, list: { e: { grid?: Grid; row: number; page: number }; label: string; indent: number; bold: boolean }[]): void {
     const { left, width } = this;
-    const rows: { e: TocEntry; row: number; rows: number }[] = [];
-    for (const e of this.toc.filter((x) => x.listed && x.depth <= depth)) {
-      const n = this.lines(e.label, width - 2 - e.depth);
-      if (e.depth === 1) grid.gap();
+    const rows = list.map((x) => {
+      const cols = width - 3 - x.indent, n = this.lines(x.label, cols);
+      if (x.bold) grid.gap();
       grid.need(n);
-      rows.push({ e, row: grid.row, rows: n });
+      const row = grid.row;
       grid.row += n;
-    }
+      return { ...x, col: left + x.indent, cols, row, rows: n };
+    });
     this.#fills.push((pageOf) => {
-      for (const { e, row, rows: n } of rows) {
-        const cols = width - 2 - e.depth;
-        const font = { bold: e.depth === 1 };
+      for (const { e, label, bold, row, rows: n, col, cols } of rows) {
+        const font = { bold };
         const border: Border = { bottom: { line: "dotted", color: "808080" } };
-        grid.put({ row, col: left - 1 + e.depth, rows: n, cols }, e.label, { font, border, wrap: true });
-        grid.put({ row, col: left - 1 + e.depth + cols, rows: n, cols: 3 }, String(pageOf(e)), { font, border, h: "right", v: "bottom" });
-        grid.links.push({ row, col: left - 1 + e.depth, rows: 1, cols: 1, location: this.location(e.grid!, e.row) });
+        // 取り込めなかった画像は番号だけが付き、行き先がない
+        grid.put({ row, col, rows: n, cols }, label, { font, border, wrap: true });
+        grid.put({ row, col: col + cols, rows: n, cols: 3 }, e.grid ? String(pageOf(e)) : "", { font, border, h: "right", v: "bottom" });
+        if (e.grid) grid.links.push({ row, col, rows: 1, cols: 1, location: this.location(e.grid, e.row) });
       }
     });
+  }
+
+  /** 図か表の一覧を置く。題名のない図と表は載せない。見た目は、目次のいちばん上の見出しと同じ幅で、太字にしない */
+  captions(grid: Grid, kind: Numbered["kind"], line: number): void {
+    const list = [...this.numbered.values()].filter((x) => x.kind === kind);
+    if (!list.length) {
+      const figure = kind === "figure";
+      this.once(`${line} 行目: 題名の付いた${figure ? "図" : "表"}がないため、{{ ${kind}s }} には何も載りません。${figure ? "Mermaid の accTitle か、画像の説明で題名を付けてください" : "表のすぐ前の行に「表: 題名」と書いてください"}`,
+        `Line ${line}: {{ ${kind}s }} is empty because no ${kind} has a title. ${figure ? "Give figures a title with accTitle in Mermaid, or with the description of the image" : 'Write "Table: title" right before the table'}`);
+    }
+    this.entries(grid, list.map((e) => ({ e, label: this.caption(e), indent: 0, bold: false })));
   }
 
   /** 中身のある部分だけを残す。セクションの間にコメントやリンクの定義だけがあっても、空のシートは作らない */
@@ -876,8 +911,8 @@ class Renderer {
     if (!parts.some((p) => p.name)) return parts;
     return parts.filter((p) => {
       if (p.nodes.some((n) => n.type !== "definition" && n.type !== "html")) return true;
-      for (const n of p.nodes) if (n.type === "html" && !isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`);
-      if (p.name) this.warn(`${p.line} 行目: <section class="${p.name}"> の中身がないため、ページを作りませんでした`);
+      for (const n of p.nodes) if (n.type === "html" && !isComment(n) && !n.data?.told) this.warn(`${n.position?.start.line} 行目: HTML は無視しました`, `Line ${n.position?.start.line}: HTML was ignored`);
+      if (p.name) this.warn(`${p.line} 行目: <section class="${p.name}"> の中身がないため、ページを作りませんでした`, `Line ${p.line}: <section class="${p.name}"> is empty, so it has no page`);
       return false;
     });
   }
@@ -890,13 +925,14 @@ class Renderer {
     if (cover) this.grids.push(cover);
     if (doc.revisions.length) {
       const written = parts.some((p) => p.name === "revisions");
-      this.warn(`front matter の revisions は非推奨で、次のメジャーバージョンで使えなくなります。${written ? "原稿に <section class=\"revisions\"> があるので使いませんでした。消してください" : "<section class=\"revisions\"> の中に、表で書いてください"}`);
+      this.warn(`front matter の revisions は非推奨で、次のメジャーバージョンで使えなくなります。${written ? "原稿に <section class=\"revisions\"> があるので使いませんでした。消してください" : "<section class=\"revisions\"> の中に、表で書いてください"}`, `revisions in the front matter is deprecated and will stop working in the next major version. ${written ? "It was not used because the manuscript has <section class=\"revisions\">. Remove it" : "Write the revision history as a table in <section class=\"revisions\">"}`);
       if (s.revisions && !written) this.grids.push(this.dressed("revisions", () => this.revisions()));
     }
-    // 目次を原稿に書いていなければ、目次に載る最初のページの前に付ける
+    // 目次を原稿に書いていなければ、目次に載る最初のページか、図と表の一覧の前に付ける
+    const listing = (p: Part) => p.name === "figures" || p.name === "tables" || (p.name && p.nodes.some((n) => ["figures", "tables"].includes(insertOf(n) ?? "")));
     let toc = s.toc && this.toc.some((e) => e.listed) && !parts.some((p) => p.name === "toc" || (p.name && p.nodes.some((n) => insertOf(n) === "toc")));
     for (const p of parts) {
-      if (toc && (!p.name || p.nodes.some((n) => this.headings.get(n)?.listed))) { this.grids.push(this.dressed("toc", () => this.tocPage())); toc = false; }
+      if (toc && (!p.name || listing(p) || p.nodes.some((n) => this.headings.get(n)?.listed))) { this.grids.push(this.dressed("toc", () => this.tocPage())); toc = false; }
       const { name } = p;
       if (name) this.dressed(name, () => this.section({ ...p, name })); else this.body(p);
     }
@@ -909,7 +945,7 @@ class Renderer {
     for (const { slug, grid, ...area } of this.anchors) {
       const e = this.toc.find((x) => x.slug === slug);
       if (e) grid.links.push({ ...area, location: this.location(e.grid!, e.row) });
-      else this.warn(`リンク先の見出しがありません: #${slug}`);
+      else this.warn(`リンク先の見出しがありません: #${slug}`, `There is no heading for the link: #${slug}`);
     }
     for (const { grid, to, ...area } of this.references) if (to.grid) grid.links.push({ ...area, location: this.location(to.grid, to.row) });
 
@@ -919,10 +955,10 @@ class Renderer {
       const { frame, bars } = this.grounds.get(g)!;
       if (frame) this.sides(g, frame);
       return g.data(first.get(g)!, bars.header, bars.footer);
-    }), { font: { name: theme.text.font, size: theme.text.size, color: theme.text.color }, title: [doc.title, doc.subtitle].filter(Boolean).join(" "), author: doc.author });
+    }), { font: { name: theme.text.font, size: theme.text.size, color: theme.text.color }, title: [doc.title, doc.subtitle].filter(Boolean).join(" "), author: doc.author, picture: this.words.picture });
     // ヘッダーとフッターの差し込みまで終わってから、まとめて伝える
-    if (this.#loose.size) this.warn(`front matter の直下に書いた ${[...this.#loose].join("、")} を差し込みに使うのは非推奨で、次のメジャーバージョンで使えなくなります。variables の中に移してください`);
-    if (doc.misplaced.length) this.warn(`front matter の variables に書いた ${doc.misplaced.join("、")} は使いません。variables の外に書いてください`);
+    if (this.#loose.size) this.warn(`front matter の直下に書いた ${[...this.#loose].join("、")} を差し込みに使うのは非推奨で、次のメジャーバージョンで使えなくなります。variables の中に移してください`, `Using ${[...this.#loose].join(", ")} from the top level of the front matter is deprecated and will stop working in the next major version. Move ${this.#loose.size > 1 ? "them" : "it"} into variables`);
+    if (doc.misplaced.length) this.warn(`front matter の variables に書いた ${doc.misplaced.join("、")} は使いません。variables の外に書いてください`, `${doc.misplaced.join(", ")} in variables in the front matter ${doc.misplaced.length > 1 ? "are" : "is"} not used. Move ${doc.misplaced.length > 1 ? "them" : "it"} out of variables`);
     return data;
   }
 
@@ -972,9 +1008,9 @@ function pageRowsOf(layout: Layout): number {
   const [pw, ph] = layout.orientation === "landscape" ? [long, short] : [short, long];
   const m = layout.margins;
   const scale = Math.min(1, ((pw - m.left - m.right) * 96) / (layout.columns * layout.cellW));
-  if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
+  if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません", "There are too many cells across to fit the width of one page");
   const rows = Math.floor(((ph - m.top - m.bottom) * 96 / scale * SAFE_HEIGHT - total(layout.rowPx ?? [])) / layout.cellH);
-  if (rows < 20) throw new SpecError(`1ページに本文が ${rows} 行しか入りません。余白か、ページ枠の、本文より上の行を減らしてください`);
+  if (rows < 20) throw new SpecError(`1ページに本文が ${rows} 行しか入りません。余白か、ページ枠の、本文より上の行を減らしてください`, `Only ${rows} rows of the body fit on a page. Reduce the margins, or the rows above the body in the page frame`);
   return rows;
 }
 
@@ -998,11 +1034,6 @@ function stamp(g: Grid, t: TemplateSheet, rows: number, fill: (text: string) => 
   for (const p of t.pictures) if (p.row < rows) g.pictures.push(p);
 }
 
-/** Markdown の改行は空白扱い。ただし和文どうしの間に空白は入れない */
-function joinLines(s: string): string {
-  return s.replace(/([^\n])\n([^\n])/gu, (_, a: string, b: string) => (/[\u0000-\u024f]/.test(a) && /[\u0000-\u024f]/.test(b) ? `${a} ${b}` : a + b));
-}
-
 /** 書式のない文字だけなら、ただの文字列にする */
 function simplify(runs: Run[]): string | Run[] {
   return runs.every((r) => Object.keys(r).length === 1) ? plain(runs) : runs;
@@ -1018,51 +1049,67 @@ function* figures(nodes: RootContent[]): Generator<Code | Paragraph> {
 }
 
 /** 読めなかった理由。利用者に向けた説明があるときだけ添える */
-const reason = (e: unknown) => e instanceof SpecError ? `\n${e.message}` : "";
+const reason = (e: unknown) => e instanceof SpecError ? { ja: `\n${e.ja}`, en: `\n${e.en}` } : { ja: "", en: "" };
 
-async function loadImage(node: Image, load: LoadFile): Promise<Picture | string> {
-  const alt = node.alt ?? "";
-  if (/^[a-z][a-z0-9+.-]+:/i.test(node.url)) return `[画像: ${alt || node.url}] 外部の画像は取り込みません。ファイルに保存して相対パスで指定してください`;
+/** 取り込めない画像は、代わりに本文へ出す文字を、2つの言語で返す */
+async function loadImage(node: Image, load: LoadFile): Promise<Picture | Record<Lang, string>> {
+  const alt = node.alt ?? "", name = alt || node.url;
+  const refuse = (ja: string, en: string) => ({ ja: `${WORDS.ja.image(name)} ${ja}`, en: `${WORDS.en.image(name)} ${en}` });
+  if (/^[a-z][a-z0-9+.-]+:/i.test(node.url)) return refuse("外部の画像は取り込みません。ファイルに保存して相対パスで指定してください", "Images on the web are not included. Save it as a file and use a relative path");
   let data: Uint8Array;
   try { data = await load(decodeURIComponent(node.url)); }
-  catch (e) { throw new SpecError(`${node.position?.start.line} 行目の画像を読めません: ${node.url}${reason(e)}`); }
+  catch (e) { const why = reason(e), line = node.position?.start.line; throw new SpecError(`${line} 行目の画像を読めません: ${node.url}${why.ja}`, `Line ${line}: can't read the image: ${node.url}${why.en}`); }
   const size = imageSize(data);
   const ext = ({ png: "png", jpg: "jpeg", gif: "gif" } as const)[size.type as "png"];
-  if (!ext) return `[画像: ${alt || node.url}] ${size.type} 形式には対応していません。PNG か JPEG にしてください`;
-  return { data, ext, width: size.width, height: size.height, alt: alt || node.url, caption: node.title ?? alt };
+  if (!ext) return refuse(`${size.type} 形式には対応していません。PNG か JPEG にしてください`, `${size.type} files are not supported. Use PNG or JPEG`);
+  return { data, ext, width: size.width, height: size.height, alt: name, caption: node.title ?? alt };
 }
 
+/** 図の種類。flowchart や sequenceDiagram など */
+const kindOf = (code: string) => code.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*%%.*$/gm, "").trim().split(/\s/)[0] ?? "";
+
 export async function convert(markdown: string, options: ConvertOptions = {}): Promise<Uint8Array> {
-  const warn = options.onWarning ?? (() => {});
-  const load: LoadFile = options.loadFile ?? (async (path) => { throw new SpecError(`ファイルを読む方法が渡されていません: ${path}`); });
-  const doc = parseSpec(markdown, (said) => checkVersion(said, options.versionMismatch === "warn" ? warn : undefined));
-  const theme = await resolveTheme(options.theme ?? doc.theme, load);
-  let template: Template | undefined;
-  if (theme.excelTemplate) {
-    let data: Uint8Array;
-    try { data = await load(theme.excelTemplate); } catch (e) { throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}${reason(e)}`); }
-    template = readTemplate(data, warn);
-  }
+  const written = languageOf(markdown);
+  /** 注意とエラーの言語。テーマを読むと、そこに書かれた言語に変わることがある */
+  let speaking = options.messages ?? written;
+  const warn: Warn = (ja, en) => options.onWarning?.({ ja, en }[speaking], speaking);
+  try { return await compose(); }
+  catch (e) { throw e instanceof SpecError ? e.speak(speaking) : e; }
 
-  markBlocks(doc, Object.keys(theme.blocks), warn);
-  const ctrf = options.ctrf ?? doc.ctrf;
-  if (ctrf) fillCtrf(doc, await loadCtrf(ctrf, load), ctrf, theme, warn);
+  async function compose(): Promise<Uint8Array> {
+    const load: LoadFile = options.loadFile ?? (async (path) => { throw new SpecError(`ファイルを読む方法が渡されていません: ${path}`, `No way to read files was given: ${path}`); });
+    const doc = parseSpec(markdown, (said) => checkVersion(said, options.versionMismatch === "warn" ? warn : undefined));
+    const theme = await resolveTheme(options.theme ?? doc.theme, load, written);
+    const language = theme.language ?? written;
+    speaking = options.messages ?? language;
+    let template: Template | undefined;
+    if (theme.excelTemplate) {
+      let data: Uint8Array;
+      try { data = await load(theme.excelTemplate); }
+      catch (e) { const why = reason(e); throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}${why.ja}`, `Can't read the Excel template: ${theme.excelTemplate}${why.en}`); }
+      template = readTemplate(data, warn);
+    }
 
-  const found = [...figures(doc.body)];
-  const codes = found.filter((n): n is Code => n.type === "code");
-  const pictures = new Map<RootContent, Picture | string>();
-  if (codes.length) {
-    if (!options.renderDiagrams) throw new SpecError("Mermaid の図がありますが、描画する方法が渡されていません");
-    const diagrams = await options.renderDiagrams(codes.map((n) => ({ code: n.value, line: n.position!.start.line })), theme.mermaid);
-    codes.forEach((n, i) => {
-      const d = diagrams[i]!;
-      pictures.set(n, { data: d.data, ext: "png", width: d.width, height: d.height, alt: d.alt, caption: d.title });
-    });
+    markBlocks(doc, Object.keys(theme.blocks), warn);
+    const ctrf = options.ctrf ?? doc.ctrf;
+    if (ctrf) fillCtrf(doc, await loadCtrf(ctrf, load), ctrf, theme, WORDS[language], warn);
+
+    const found = [...figures(doc.body)];
+    const codes = found.filter((n): n is Code => n.type === "code");
+    const pictures = new Map<RootContent, Picture | string>();
+    if (codes.length) {
+      if (!options.renderDiagrams) throw new SpecError("Mermaid の図がありますが、描画する方法が渡されていません", "The manuscript has Mermaid diagrams, but no way to draw them was given");
+      const diagrams = await options.renderDiagrams(codes.map((n) => ({ code: n.value, line: n.position!.start.line })), theme.mermaid);
+      codes.forEach((n, i) => {
+        const d = diagrams[i]!;
+        pictures.set(n, { data: d.data, ext: "png", width: d.width, height: d.height, alt: d.alt || WORDS[language].diagram(kindOf(n.value)), caption: d.title });
+      });
+    }
+    for (const n of found) if (n.type === "paragraph") {
+      const p = await loadImage(n.children[0] as Image, load), line = n.position?.start.line;
+      if ("ja" in p) warn(`${line} 行目: ${p.ja}`, `Line ${line}: ${p.en}`);
+      pictures.set(n, "ja" in p ? p[language] : p);
+    }
+    return new Renderer(doc, theme, template, pictures, language, warn).build();
   }
-  for (const n of found) if (n.type === "paragraph") {
-    const p = await loadImage(n.children[0] as Image, load);
-    if (typeof p === "string") warn(`${n.position?.start.line} 行目: ${p}`);
-    pictures.set(n, p);
-  }
-  return new Renderer(doc, theme, template, pictures, warn).build();
 }

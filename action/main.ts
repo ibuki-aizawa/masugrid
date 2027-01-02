@@ -15,13 +15,18 @@ const show = (path: string) => slash(relative(root, path));
 const text = (s: string) => s.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
 function annotate(kind: "warning" | "error", message: string, file?: string) {
-  const line = message.match(/^(\d+) 行目/)?.[1];
+  const hit = message.match(/^(?:(\d+) 行目|Line (\d+):)/), line = hit?.[1] ?? hit?.[2];
   const at = file === undefined ? "" : ` file=${text(file).replaceAll(":", "%3A").replaceAll(",", "%2C")}${line ? `,line=${line}` : ""}`;
   console.log(`::${kind}${at}::${text(message)}`);
 }
 /** 版が合わないとき、ワークフローで版を決める書き方も添える。タグは v0.4.0 のように3つの数字 */
-const pin = (e: unknown) => e instanceof VersionError ? `\nこのワークフローで使う版を変えるには、uses: の @ の後ろを v${[...e.wanted.split("."), "0", "0"].slice(0, 3).join(".")} のようなタグにします` : "";
-const explain = (e: unknown) => e instanceof SpecError || (e as { code?: string }).code !== undefined ? (e as Error).message : String((e as Error).stack ?? e);
+const pin = (e: unknown) => {
+  if (!(e instanceof VersionError)) return "";
+  const tag = `v${[...e.wanted.split("."), "0", "0"].slice(0, 3).join(".")}`;
+  return e.spoken === "en" ? `\nTo change the version this workflow uses, put a tag such as ${tag} after the @ in uses:` : `\nこのワークフローで使う版を変えるには、uses: の @ の後ろを ${tag} のようなタグにします`;
+};
+/** 原稿を読む前のエラーは、どちらの言語の人にも分かるように両方で書く */
+const explain = (e: unknown) => e instanceof SpecError && !e.spoken ? `${e.ja}\n${e.en}` : e instanceof SpecError || (e as { code?: string }).code !== undefined ? (e as Error).message : String((e as Error).stack ?? e);
 
 /** 実行環境に入っている Chrome の場所。GitHub の Ubuntu、Windows、macOS には最初から入っている */
 async function installedChrome(): Promise<string | undefined> {
@@ -39,9 +44,9 @@ async function findSources(patterns: string, outDir: string): Promise<string[]> 
       found.add(path);
       hit = true;
     }
-    if (!hit) throw new SpecError(`files に当てはまる Markdown がありません: ${pattern}`);
+    if (!hit) throw new SpecError(`files に当てはまる Markdown がありません: ${pattern}`, `No Markdown matches files: ${pattern}`);
   }
-  if (!found.size) throw new SpecError("files に、変換する Markdown を指定してください");
+  if (!found.size) throw new SpecError("files に、変換する Markdown を指定してください", "Set files to the Markdown to convert");
   return [...found].sort();
 }
 
@@ -59,7 +64,7 @@ try {
       // リポジトリの中と同じフォルダー分けで置くので、同じ名前の仕様書があっても上書きしない
       const output = join(outDir, relative(root, source).replace(/\.[^.]+$/, ".xlsx"));
       const other = taken.get(output);
-      if (other) throw new SpecError(`${other} と同じ出力先になります: ${show(output)}`);
+      if (other) throw new SpecError(`${other} と同じ出力先になります: ${show(output)}`, `Has the same output file as ${other}: ${show(output)}`);
       taken.set(output, name);
       const data = await convertFile(await readFile(input, "utf8"), {
         baseDir: dirname(source), rootDir: root,

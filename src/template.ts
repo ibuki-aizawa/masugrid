@@ -1,7 +1,7 @@
 // お客様指定などの xlsx を雛形として読む。表紙はそのまま写し、本文のシートからは
 // {{body}} より上の行をページ枠として、方眼の大きさと印刷の設定と一緒に受け取る。
 import { strFromU8, unzipSync } from "fflate";
-import { SpecError } from "./error.ts";
+import { SpecError, type Warn } from "./error.ts";
 import { pngSize } from "./image.ts";
 import type { Border, Cell, Edge, Font, Line, Picture, Run, Style } from "./xlsx.ts";
 
@@ -74,9 +74,9 @@ export interface Template { sheets: TemplateSheet[] }
 
 const EMU = 9525;
 
-export function readTemplate(data: Uint8Array, warn: (m: string) => void): Template {
+export function readTemplate(data: Uint8Array, warn: Warn): Template {
   let zip: Record<string, Uint8Array>;
-  try { zip = unzipSync(data); } catch { throw new SpecError("Excel の雛形を読めません。パスワードのない .xlsx にしてください"); }
+  try { zip = unzipSync(data); } catch { throw new SpecError("Excel の雛形を読めません。パスワードのない .xlsx にしてください", "Can't read the Excel template. Use an .xlsx file with no password"); }
   const xml = (path: string): Node | undefined => (zip[path] ? parseXml(strFromU8(zip[path])).kids[0] : undefined);
   const rels = (part: string): Map<string, string> => {
     const dir = part.slice(0, part.lastIndexOf("/") + 1);
@@ -84,7 +84,7 @@ export function readTemplate(data: Uint8Array, warn: (m: string) => void): Templ
     return new Map(kids(node, "Relationship").map((r) => [r.attrs.Id!, new URL(r.attrs.Target!, `file:///${dir}`).pathname.slice(1)]));
   };
   const book = xml("xl/workbook.xml");
-  if (!book) throw new SpecError("Excel の雛形を読めません。.xlsx 形式のブックではないようです");
+  if (!book) throw new SpecError("Excel の雛形を読めません。.xlsx 形式のブックではないようです", "Can't read the Excel template. It doesn't seem to be an .xlsx workbook");
   const bookRels = rels("xl/workbook.xml");
   const part = (end: string) => [...bookRels.values()].find((p) => p.endsWith(end));
 
@@ -203,9 +203,9 @@ export function readTemplate(data: Uint8Array, warn: (m: string) => void): Templ
           ...(anchor.tag === "twoCellAnchor" && (anchor.attrs.editAs ?? "twoCell") === "twoCell" && { cling: true }),
         });
       }
-      if (skipped) warn(`雛形のシート「${s.attrs.name}」にある図形、テキストボックス、グラフなど ${skipped} 個は写せません。セルか PNG の画像にしてください`);
+      if (skipped) warn(`雛形のシート「${s.attrs.name}」にある図形、テキストボックス、グラフなど ${skipped} 個は写せません。セルか PNG の画像にしてください`, `The template sheet "${s.attrs.name}" has ${skipped} shapes, text boxes or charts that can't be copied. Use cells or PNG images instead`);
     }
-    if (kids(ws, "conditionalFormatting").length || kid(ws, "dataValidations")) warn(`雛形のシート「${s.attrs.name}」の条件付き書式と入力規則は写しません`);
+    if (kids(ws, "conditionalFormatting").length || kid(ws, "dataValidations")) warn(`雛形のシート「${s.attrs.name}」の条件付き書式と入力規則は写しません`, `Conditional formatting and data validation on the template sheet "${s.attrs.name}" are not copied`);
 
     const setup = kid(ws, "pageSetup")?.attrs ?? {};
     const m = kid(ws, "pageMargins")?.attrs;

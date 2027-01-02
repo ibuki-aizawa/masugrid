@@ -34,7 +34,7 @@ export interface Layout {
   gridlines: boolean; orientation: "portrait" | "landscape"; paper: number;
   margins: { left: number; right: number; top: number; bottom: number }; // インチ
 }
-export interface BookOptions { font: Font; title: string; author: string }
+export interface BookOptions { font: Font; title: string; author: string; /** 画像の名前。後ろに番号が付く */ picture?: string }
 
 const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -173,7 +173,7 @@ export function writeXlsx(sheets: SheetData[], book: BookOptions): Uint8Array {
         const kind = p.cling ? "twoCellAnchor" : "oneCellAnchor";
         return `<xdr:${kind}><xdr:from><xdr:col>${p.col}</xdr:col><xdr:colOff>${Math.round(p.offsetX * EMU)}</xdr:colOff><xdr:row>${p.row}</xdr:row><xdr:rowOff>${Math.round((p.offsetY ?? 0) * EMU)}</xdr:rowOff></xdr:from>` +
           (p.cling ? `<xdr:to><xdr:col>${col}</xdr:col><xdr:colOff>${colOff}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${rowOff}</xdr:rowOff></xdr:to>` : `<xdr:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/>`) +
-          `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="図 ${i + 1}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+          `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="${book.picture ?? "図"} ${i + 1}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
           `<xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
           `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:${kind}>`;
       }).join("");
