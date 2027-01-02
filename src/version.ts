@@ -2,7 +2,7 @@
 import { SpecError, VersionError } from "./error.ts";
 
 /** 動いている Masugrid の版。ブラウザーでは package.json を読めないので、ここにも書く。npm version で一緒に変わる */
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 /** 書いた桁までが同じなら合う。"0.4" は 0.4.0 にも 0.4.7 にも合い、"0.4.1" は 0.4.1 だけに合う */
 export const fits = (wanted: string, version = VERSION): boolean => `${version.split("-")[0]}.`.startsWith(`${wanted}.`);

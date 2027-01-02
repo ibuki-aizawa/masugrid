@@ -129,7 +129,7 @@ masugrid spec.md --theme my-theme.yaml
 | やりたいこと | Docs のページ |
 | --- | --- |
 | 改訂履歴や用語集などのページを作る | [セクション](https://ibuki-aizawa.github.io/masugrid-docs/sections.html) |
-| 自動テストの結果を、単体試験項目書に入れる(0.3.0 より後の版) | [自動テスト結果のインポート](https://ibuki-aizawa.github.io/masugrid-docs/automated-tests.html) |
+| 自動テストの結果を、単体試験項目書に入れる(0.4.0 以上) | [自動テスト結果のインポート](https://ibuki-aizawa.github.io/masugrid-docs/automated-tests.html) |
 | AI に仕様書を書いてもらう | [AI に書いてもらう](https://ibuki-aizawa.github.io/masugrid-docs/ai.html) |
 | 仕様書を更新するたびに、GitHub の上で Excel を作る | [GitHub Actions](https://ibuki-aizawa.github.io/masugrid-docs/github-actions.html) |
 | Node.js やブラウザーのコードから変換する | [プログラムから使う](https://ibuki-aizawa.github.io/masugrid-docs/api.html) |
