@@ -10,6 +10,7 @@ const HELP = `使い方: ${Object.keys(pkg.bin)[0]} <仕様書.md> [-o 出力.xl
 
   -o, --output <file>   出力先。省略すると、入力と同じ場所に .xlsx で作る
   -t, --theme <theme>   テーマの名前(${Object.keys(builtinThemes).join("、")})か、YAML の場所。原稿の theme より優先する
+      --ctrf <file>     テスト結果(CTRF の JSON)の場所。原稿の ctrf より優先する
       --browser <path>  Mermaid の描画に使う Chrome / Edge の場所
       --no-sandbox      ブラウザーのサンドボックスを使わない(コンテナの root で動かすとき)
   -h, --help            この説明
@@ -21,7 +22,7 @@ try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      output: { type: "string", short: "o" }, theme: { type: "string", short: "t" }, browser: { type: "string" }, "no-sandbox": { type: "boolean" },
+      output: { type: "string", short: "o" }, theme: { type: "string", short: "t" }, ctrf: { type: "string" }, browser: { type: "string" }, "no-sandbox": { type: "boolean" },
       help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
     },
   });
@@ -36,6 +37,7 @@ try {
       baseDir: dirname(input),
       // 原稿の中のパスは原稿の場所から、コマンドに渡したパスは今いる場所から探す
       theme: values.theme && !Object.hasOwn(builtinThemes, values.theme) ? resolve(values.theme) : values.theme,
+      ctrf: values.ctrf && resolve(values.ctrf),
       browser: { executablePath: values.browser, noSandbox: values["no-sandbox"] },
       onWarning: (m) => console.error(`注意: ${m}`),
     });

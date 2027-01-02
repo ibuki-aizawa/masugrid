@@ -4,6 +4,7 @@ import { imageSize } from "image-size";
 import type { Blockquote, Code, Heading, Image, List, Paragraph, PhrasingContent, RootContent, Table } from "mdast";
 import { toString } from "mdast-util-to-string";
 import { drawCover } from "./cover.ts";
+import { fillCtrf, loadCtrf } from "./ctrf.ts";
 import { SpecError } from "./error.ts";
 import { Grid, type Rect } from "./grid.ts";
 import { parseSpec, type Doc } from "./parse.ts";
@@ -20,7 +21,9 @@ export interface Diagram { data: Uint8Array; width: number; height: number; titl
 export interface ConvertOptions {
   /** テーマの名前、YAML のパス、または設定のまとまり。省略すると front matter の theme に従う */
   theme?: unknown;
-  /** 画像、テーマ、Excel の雛形を読む。パスは原稿に書かれたまま渡す */
+  /** テスト結果(CTRF)のファイル。省略すると front matter の ctrf に従う */
+  ctrf?: string;
+  /** 画像、テーマ、Excel の雛形、CTRF を読む。パスは原稿に書かれたまま渡す。ファイルがないときは、code が ENOENT のエラーにする */
   loadFile?: LoadFile;
   /** Mermaid を PNG にする。渡された順に、同じ数だけ返す */
   renderDiagrams?: (sources: DiagramSource[], theme: Theme["mermaid"]) => Promise<Diagram[]>;
@@ -731,7 +734,7 @@ class Renderer {
     for (const n of nodes) {
       const key = insertOf(n);
       if (key === "toc") this.#inserts.set(n, look.depth ?? this.theme.sheets.tocDepth);
-      else if (key) this.warn(`${n.position?.start.line} 行目: {{ ${key} }} という差し込みはありません。${key === "revisions" ? "改訂履歴は、セクションの中に表で書いてください" : "使えるのは {{ toc }} です"}`);
+      else if (key) this.warn(`${n.position?.start.line} 行目: {{ ${key} }} という差し込みはありません。${key === "revisions" ? "改訂履歴は、セクションの中に表で書いてください" : key === "ctrf" ? "front matter の ctrf にテスト結果のファイルを書くと、件数の表になります" : "使えるのは {{ toc }} と {{ ctrf }} です"}`);
     }
     // 題のあるページは、改訂履歴と同じように左端から置く。見出しのあるページは、本文と同じように1マス下げる
     if (title) this.title(g, title); else g.row++;
@@ -1001,6 +1004,9 @@ export async function convert(markdown: string, options: ConvertOptions = {}): P
     try { data = await load(theme.excelTemplate); } catch (e) { throw new SpecError(`Excel の雛形を読めません: ${theme.excelTemplate}${reason(e)}`); }
     template = readTemplate(data, warn);
   }
+
+  const ctrf = options.ctrf ?? doc.ctrf;
+  if (ctrf) fillCtrf(doc, await loadCtrf(ctrf, load), ctrf, theme, warn);
 
   const found = [...figures(doc.body)];
   const codes = found.filter((n): n is Code => n.type === "code");

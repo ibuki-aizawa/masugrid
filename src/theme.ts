@@ -129,6 +129,10 @@ export const themeSchema = z.strictObject({
     version: z.string(), documentId: z.string(),
     coverInfo: z.array(z.string().min(1)).length(4).describe("center 以外の表紙に並べる、文書番号、版、日付、作成者の見出し"),
   }),
+  ctrf: z.strictObject({
+    passed: z.string().min(1).describe("すべてのテストが通った項目"), failed: z.string().min(1).describe("通らないテストが1つでもある項目"),
+    other: z.string().min(1).describe("まだ実施していない項目。skipped、pending などのテストも含む"),
+  }).describe("テスト結果(CTRF)から、試験項目の表に入れる文字"),
   header: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }).describe("{{title}} などの差し込みと、ページ番号の {{page}} を使える"),
   footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
   sections: z.record(z.string(), section).describe("原稿の <section class=\"名前\"> ごとの見た目。キーは class に書いた名前"),
@@ -180,6 +184,7 @@ const standard: Theme = {
     revisionColumns: ["版", "日付", "担当", "改訂内容"], version: "第 {{version}} 版", documentId: "文書番号: {{document_id}}",
     coverInfo: ["文書番号", "版", "日付", "作成"],
   },
+  ctrf: { passed: "合格", failed: "不合格", other: "未実施" },
   header: { left: "{{title}} {{subtitle}}", center: "", right: "{{document_id}}" },
   footer: { left: "", center: "{{page}}", right: "" },
   sections: {},

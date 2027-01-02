@@ -20,6 +20,8 @@ export interface Doc {
   /** 差し込みに使う値。front matter の文字列をすべて含む */
   fields: Record<string, string>;
   theme: unknown;
+  /** テスト結果(CTRF)のファイル。書かれていなければ空 */
+  ctrf: string;
   body: RootContent[];
   /** 本文を、セクションとそれ以外に、書いた順で分けたもの。つなげると body になる */
   parts: Part[];
@@ -72,6 +74,7 @@ export function parseSpec(source: string): Doc {
     approval: meta.approval === undefined ? undefined : list(meta.approval).map(str).filter(Boolean),
     fields: { ...Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === "string")), title },
     theme: isMap(meta.theme) ? coerce(meta.theme) : meta.theme,
+    ctrf: str(meta.ctrf),
     body: all(), parts, source,
   };
 }

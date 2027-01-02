@@ -22,7 +22,9 @@ const galleryGroup = document.createElement("optgroup");
 galleryGroup.label = "ギャラリー";
 
 const baseName = (path: string) => path.replace(/^.*[\\/]/, "");
-const isTheme = (name: string) => /\.(ya?ml|json)$/i.test(name);
+/** テスト結果(CTRF)の JSON。テーマの一覧には出さない */
+const reports = new Set<string>();
+const isTheme = (name: string) => /\.(ya?ml|json)$/i.test(name) && !reports.has(name);
 
 function showFiles(): void {
   chips.replaceChildren(...[...files.keys()].map((name) => {
@@ -48,13 +50,18 @@ async function readText(file: Blob): Promise<string> {
   catch { return new TextDecoder("shift_jis").decode(data); } // 古い Windows のメモ帳で保存した原稿
 }
 
+async function isReport(file: Blob): Promise<boolean> {
+  try { return Array.isArray(JSON.parse(await file.text())?.results?.tests); } catch { return false; }
+}
+
 async function addFiles(list: Iterable<File>): Promise<void> {
   say("");
   for (const file of list) {
+    if (/\.json$/i.test(file.name) && await isReport(file)) reports.add(file.name); else reports.delete(file.name);
     if (/\.(md|markdown|txt)$/i.test(file.name)) {
       source.value = await readText(file);
       outputName = file.name.replace(/\.[^.]+$/, ".xlsx");
-    } else if (/\.(png|jpe?g|gif|xlsx)$/i.test(file.name) || isTheme(file.name)) {
+    } else if (/\.(png|jpe?g|gif|xlsx)$/i.test(file.name) || isTheme(file.name) || reports.has(file.name)) {
       files.set(file.name, file);
       showFiles();
       if (isTheme(file.name)) themeSelect.value = file.name;
@@ -64,7 +71,7 @@ async function addFiles(list: Iterable<File>): Promise<void> {
 
 const loadFile: LoadFile = async (path) => {
   const file = files.get(baseName(path));
-  if (!file) throw new SpecError(`${baseName(path)} がありません`);
+  if (!file) throw Object.assign(new SpecError(`${baseName(path)} がありません`), { code: "ENOENT" });
   return new Uint8Array(await file.arrayBuffer());
 };
 
