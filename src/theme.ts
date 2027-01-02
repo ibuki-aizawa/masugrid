@@ -50,6 +50,9 @@ const code = z.strictObject({ fill: color.nullable(), line: line.nullable(), lin
 const quote = z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color });
 const list = z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") });
 const part = heading.partial();
+const bar = z.strictObject({ left: z.string().default(""), center: z.string().default(""), right: z.string().default("") });
+/** セクションや表紙のヘッダーとフッター。default はデフォルトと同じもの、false はなし */
+const ownBar = z.union([z.literal("default"), z.literal(false), bar], { error: "default、false、または left と center と right で書いてください" });
 
 const section = z.strictObject({
   title: z.string().min(1).nullable().describe("ページの上に置く題。セクションの先頭に見出しを書くと、その文字になる。なしは null"),
@@ -65,6 +68,10 @@ const section = z.strictObject({
   text: text.partial().describe("このセクションだけ変える、text の項目。書かなかった項目は、文書全体と同じになる。下の6つも同じ"),
   headings: z.strictObject({ h1: part, h2: part, h3: part, h4: part, h5: part, h6: part }).partial(),
   titles: titles.partial(), table: table.partial(), list: list.partial(), code: code.partial(), quote: quote.partial(),
+  header: ownBar.describe("このセクションのヘッダー。省くとデフォルトを継承する。false でなし"),
+  footer: ownBar.describe("このセクションのフッター。書き方は header と同じ"),
+  frame: z.union([z.literal("default"), z.literal(false), z.string().min(1)])
+    .describe("雛形のページ枠。省くとデフォルトを継承する。false で枠なし。雛形のほかのシートの名前を書くと、その枠になる"),
 }).partial();
 /** セクションごとに変えられる、テーマの項目 */
 export const SECTION_PARTS = ["text", "headings", "titles", "table", "list", "code", "quote"] as const;
@@ -106,6 +113,8 @@ export const themeSchema = z.strictObject({
     line: line.nullable(), lineColor: color,
     fill: color.describe("band の帯と side の柱の色"), accent: color.describe("帯や柱に添える色"),
     approval: z.array(z.string().min(1)).max(6).describe("原稿に approval がないときの、押印欄の見出し"),
+    header: ownBar.nullable().describe("表紙のヘッダー。default でデフォルトと同じ。null なら雛形の表紙のまま。雛形がなければ付けない"),
+    footer: ownBar.nullable().describe("表紙のフッター。書き方は header と同じ"),
   }),
   mermaid: z.strictObject({ theme: z.string(), variables: z.record(z.string(), z.coerce.string()) }),
   labels: z.strictObject({
@@ -159,7 +168,7 @@ const standard: Theme = {
   list: { bullets: ["・"] },
   cover: {
     layout: "center", titleSize: 24, subtitleSize: 18, titleColor: "000000", subtitleColor: "000000",
-    line: "medium", lineColor: "1F4E79", fill: "1F4E79", accent: "5B9BD5", approval: [],
+    line: "medium", lineColor: "1F4E79", fill: "1F4E79", accent: "5B9BD5", approval: [], header: null, footer: null,
   },
   mermaid: { theme: "neutral", variables: {} },
   labels: {

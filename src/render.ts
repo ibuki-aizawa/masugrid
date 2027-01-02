@@ -46,6 +46,8 @@ interface TocEntry { depth: number; number: string; title: string; label: string
 interface Column { label: string; width: number | null; align?: Style["h"] }
 /** 1つのセクションの見た目。テーマの sections に、目次と改訂履歴の決まった値を足したもの */
 type Look = Theme["sections"][string] & { columns?: Column[] };
+/** ページの土台。用紙と方眼、雛形のページ枠、本文を置く範囲 */
+interface Ground { layout: Layout; pageRows: number; left: number; width: number; frame?: TemplateSheet; bars: { header: string | undefined; footer: string | undefined } }
 interface Picture { data: Uint8Array; ext: "png" | "jpeg" | "gif"; width: number; height: number; alt: string; caption: string }
 /** 番号の付いた図か表。grid と row は、描いたときに決まる */
 interface Numbered { kind: "図" | "表"; title: string; n: number; grid?: Grid; row: number }
@@ -65,13 +67,14 @@ class Renderer {
   /** いま描いている所のテーマ。セクションを描く間だけ、そのセクションの見た目を重ねたものになる */
   theme: Theme;
   readonly warn: (m: string) => void;
-  readonly layout: Layout;
-  readonly pageRows: number;
-  /** 本文を置く範囲。見出しは左端から、本文は1マス下げて置く */
-  readonly left: number;
-  readonly width: number;
+  /** いま描いている所の土台。セクションを描く間だけ、そのセクションのものになる */
+  ground: Ground;
+  /** デフォルトの土台 */
+  readonly base: Ground;
   readonly coverSheet?: TemplateSheet;
-  readonly bodySheet?: TemplateSheet;
+  readonly template?: Template;
+  /** シートごとの土台。ヘッダーとフッターを最後に付けるときに使う */
+  readonly grounds = new Map<Grid, Ground>();
   fixed: boolean;
   readonly toc: TocEntry[] = [];
   readonly headings = new Map<RootContent, TocEntry>();
@@ -113,48 +116,17 @@ class Renderer {
     this.warn = warn;
     this.pictures = pictures;
     this.fixed = isFixedPitch(theme.text.font);
-    const { page } = theme;
-    const cols = page.columns ?? (page.orientation === "landscape" ? 60 : 40);
-    let layout: Layout = {
-      columns: cols, cellW: page.cell, cellH: page.cell, titleRows: 0,
-      gridlines: page.gridlines, orientation: page.orientation, paper: 9, margins: page.margins,
-    };
-    this.left = 1;
-    this.width = cols - 2;
+    this.template = template;
     if (template) {
       this.coverSheet = template.sheets.find((s) => s.name === theme.labels.cover);
-      const marker = template.sheets.map((s) => ({ s, at: [...s.cells].find(([, c]) => cellText(c.value).trim() === "{{body}}")?.[0] })).find((x) => x.at);
-      if (!this.coverSheet && !marker) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
-      if (marker) {
-        const { s } = marker;
-        const [row, col] = marker.at!.split(",").map(Number) as [number, number];
-        this.bodySheet = s;
-        this.left = col;
-        this.width = s.merges.find((m) => m.row === row && m.col === col)?.cols ?? s.colPx.length - col * 2;
-        if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
-        if (this.width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${this.width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
-        if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
-        const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0));
-        if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`);
-        if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
-        layout = {
-          columns: s.colPx.length, cellW: s.colPx[0]!, cellH: s.rowPx[row]!, rowPx: s.rowPx.slice(0, row), titleRows: row,
-          gridlines: s.gridlines, orientation: s.orientation, paper: PAPER[s.paper] ? s.paper : 9, margins: s.margins ?? page.margins,
-        };
-      }
-    }
-    // 倍率は Excel に決めさせる(横1ページに合わせる)。印刷のときの列の幅は、プリンターの解像度で数え直した文字の幅で
-    // 決まり、画面より数 % 広くなるので、こちらで計算した倍率では最後の列が次のページに送られることがある。
-    // ここでは、列が広がらないとき(倍率がいちばん大きく、入る行がいちばん少ないとき)の倍率から行数を決める
-    const [short, long] = PAPER[layout.paper]!;
-    const [pw, ph] = layout.orientation === "landscape" ? [long, short] : [short, long];
-    const m = layout.margins;
-    const scale = Math.min(1, ((pw - m.left - m.right) * 96) / (layout.columns * layout.cellW));
-    if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
-    this.layout = layout;
-    const titlePx = (layout.rowPx ?? []).reduce((a, b) => a + b, 0);
-    this.pageRows = Math.floor(((ph - m.top - m.bottom) * 96 / scale * SAFE_HEIGHT - titlePx) / layout.cellH);
-    if (this.pageRows < 20) throw new SpecError(`1ページに本文が ${this.pageRows} 行しか入りません。余白か、雛形の {{body}} より上の行を減らしてください`);
+      // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になる
+      const claimed = new Set(Object.values(theme.sections).map((x) => x.frame));
+      const sheets = template.sheets.filter((s) => markerOf(s));
+      const body = sheets.find((s) => !claimed.has(s.name)) ?? sheets[0];
+      if (!this.coverSheet && !body) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
+      this.base = this.groundOf(body);
+    } else this.base = this.groundOf();
+    this.ground = this.base;
 
     const isTop = (n: RootContent): n is Heading => n.type === "heading" && n.depth === 1;
     const top = doc.parts.filter((p) => !p.name).flatMap((p) => p.nodes).find(isTop) ?? doc.body.find(isTop);
@@ -163,6 +135,79 @@ class Renderer {
     for (const p of doc.parts) this.number(p.nodes);
     this.outline();
   }
+
+  get layout(): Layout { return this.ground.layout; }
+  get pageRows(): number { return this.ground.pageRows; }
+  /** 本文を置く範囲。見出しは左端から、本文は1マス下げて置く */
+  get left(): number { return this.ground.left; }
+  get width(): number { return this.ground.width; }
+
+  /** ページの土台を決める。雛形のシートがあれば、{{body}} の位置と大きさに従う */
+  groundOf(s?: TemplateSheet): Ground {
+    const { doc, theme, warn } = this;
+    const { page } = theme;
+    const cols = page.columns ?? (page.orientation === "landscape" ? 60 : 40);
+    let layout: Layout = {
+      columns: cols, cellW: page.cell, cellH: page.cell, titleRows: 0,
+      gridlines: page.gridlines, orientation: page.orientation, paper: 9, margins: page.margins,
+    };
+    let left = 1, width = cols - 2;
+    if (s) {
+      const [row, col] = markerOf(s)!;
+      left = col;
+      width = s.merges.find((m) => m.row === row && m.col === col)?.cols ?? s.colPx.length - col * 2;
+      if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
+      if (width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
+      if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
+      const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0));
+      if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`);
+      if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
+      layout = {
+        columns: s.colPx.length, cellW: s.colPx[0]!, cellH: s.rowPx[row]!, rowPx: s.rowPx.slice(0, row), titleRows: row,
+        gridlines: s.gridlines, orientation: s.orientation, paper: PAPER[s.paper] ? s.paper : 9, margins: s.margins ?? page.margins,
+      };
+    }
+    const bars = s ? { header: this.raw(s.header), footer: this.raw(s.footer) } : { header: this.bar(theme.header), footer: this.bar(theme.footer) };
+    return { layout, pageRows: pageRowsOf(layout), left, width, frame: s, bars };
+  }
+
+  /** セクションの土台。ヘッダー、フッター、枠のうち、テーマに書かれたものだけをデフォルトから変える */
+  groundFor(name: string): Ground {
+    const { header, footer, frame } = Object.hasOwn(this.theme.sections, name) ? this.theme.sections[name]! : {} as Theme["sections"][string];
+    let g = this.base;
+    if (frame === false && g.frame) {
+      const layout = { ...g.layout, rowPx: undefined, titleRows: 0 };
+      g = { ...g, layout, pageRows: pageRowsOf(layout), frame: undefined };
+    } else if (frame && frame !== "default") {
+      const sheets = this.template?.sheets.filter((s) => markerOf(s)) ?? [];
+      const own = sheets.find((s) => s.name === frame);
+      if (!own) {
+        throw new SpecError(`テーマの sections.${name}.frame の「${frame}」という名前のシートが、Excel の雛形にありません。${sheets.length ? `{{body}} のあるシートは ${sheets.map((s) => `「${s.name}」`).join("、")} です` : "excelTemplate に、{{body}} と書いたセルのある雛形を指定してください"}`);
+      }
+      g = this.#ground(own);
+    }
+    if (header === undefined && footer === undefined) return g;
+    return { ...g, bars: { header: this.barOf(header, g.bars.header, "header"), footer: this.barOf(footer, g.bars.footer, "footer") } };
+  }
+
+  #grounds = new Map<TemplateSheet, Ground>();
+  #ground(s: TemplateSheet): Ground {
+    const g = this.#grounds.get(s) ?? (s === this.base.frame ? this.base : this.groundOf(s));
+    this.#grounds.set(s, g);
+    return g;
+  }
+
+  /** default、false、または自分の文字。書かれていなければ own のまま */
+  barOf(v: Theme["cover"]["header"] | undefined, own: string | undefined, side: "header" | "footer"): string | undefined {
+    return v === undefined || v === null ? own : v === "default" ? this.base.bars[side] : v === false ? undefined : this.bar(v);
+  }
+
+  // ヘッダーの & は書式の記号なので重ねる。文字サイズの直後に数字が続くと混ざるため空白を挟む
+  bar(b: Theme["header"]): string {
+    return ([["L", b.left], ["C", b.center], ["R", b.right]] as const)
+      .map(([k, v]) => [k, this.fill(v, { page: "&P", pages: "&N" }, amp).trim()]).filter(([, v]) => v).map(([k, v]) => `&${k}&"${this.theme.text.font},標準"&9 ${v}`).join("");
+  }
+  raw(v: string | undefined): string | undefined { return v && this.fill(v, { page: "&P", pages: "&N" }, amp); }
 
   /** 見出しの番号と目次に載せる文字を、原稿の順で決める。目次は本文より前に描くので、描く前に決めておく */
   outline(): void {
@@ -197,11 +242,12 @@ class Renderer {
   /** セクションの見た目を、文書全体のテーマに重ねて描く。書かれていない項目は、文書全体と同じになる */
   dressed<T>(name: string, draw: () => T): T {
     const { theme, fixed } = this, look = this.look(name);
+    this.ground = this.groundFor(name);
     const over = Object.fromEntries(SECTION_PARTS.filter((k) => look[k]).map((k) => [k, look[k]]));
     this.theme = merge(theme, over) as Theme;
     this.fixed = isFixedPitch(this.theme.text.font);
     this.#font = look.text && { name: this.theme.text.font, size: this.theme.text.size, color: this.theme.text.color };
-    try { return draw(); } finally { Object.assign(this, { theme, fixed }); this.#font = undefined; }
+    try { return draw(); } finally { Object.assign(this, { theme, fixed }); this.#font = undefined; this.ground = this.base; }
   }
 
   /** 題名のある図と表に、原稿の順で番号を付ける。参照は図や表より前にも書けるので、描く前に決めておく */
@@ -301,7 +347,8 @@ class Renderer {
     const unique = this.claim(name);
     const g = new Grid(unique, this.layout, this.pageRows);
     g.font = this.#font;
-    const t = this.bodySheet;
+    this.grounds.set(g, this.ground);
+    const t = this.ground.frame;
     if (t) {
       stamp(g, t, this.layout.titleRows, (v) => this.fill(v, { sheet: unique }));
       g.fullPages = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom !== undefined;
@@ -774,9 +821,10 @@ class Renderer {
 
   /** 目次を置く。ページ番号は、全部のシートを描いてから入れる */
   contents(grid: Grid, depth: number): void {
+    const { left, width } = this;
     const rows: { e: TocEntry; row: number; rows: number }[] = [];
     for (const e of this.toc.filter((x) => x.listed && x.depth <= depth)) {
-      const n = this.lines(e.label, this.width - 2 - e.depth);
+      const n = this.lines(e.label, width - 2 - e.depth);
       if (e.depth === 1) grid.gap();
       grid.need(n);
       rows.push({ e, row: grid.row, rows: n });
@@ -784,12 +832,12 @@ class Renderer {
     }
     this.#fills.push((pageOf) => {
       for (const { e, row, rows: n } of rows) {
-        const cols = this.width - 2 - e.depth;
+        const cols = width - 2 - e.depth;
         const font = { bold: e.depth === 1 };
         const border: Border = { bottom: { line: "dotted", color: "808080" } };
-        grid.put({ row, col: this.left - 1 + e.depth, rows: n, cols }, e.label, { font, border, wrap: true });
-        grid.put({ row, col: this.left - 1 + e.depth + cols, rows: n, cols: 3 }, String(pageOf(e)), { font, border, h: "right", v: "bottom" });
-        grid.links.push({ row, col: this.left - 1 + e.depth, rows: 1, cols: 1, location: this.location(e.grid!, e.row) });
+        grid.put({ row, col: left - 1 + e.depth, rows: n, cols }, e.label, { font, border, wrap: true });
+        grid.put({ row, col: left - 1 + e.depth + cols, rows: n, cols: 3 }, String(pageOf(e)), { font, border, h: "right", v: "bottom" });
+        grid.links.push({ row, col: left - 1 + e.depth, rows: 1, cols: 1, location: this.location(e.grid!, e.row) });
       }
     });
   }
@@ -837,26 +885,18 @@ class Renderer {
     }
     for (const { grid, to, ...area } of this.references) if (to.grid) grid.links.push({ ...area, location: this.location(to.grid, to.row) });
 
-    // ヘッダーの & は書式の記号なので重ねる。文字サイズの直後に数字が続くと混ざるため空白を挟む
-    const amp = (v: string) => v.replaceAll("&", "&&");
-    const face = `&"${theme.text.font},標準"&9 `;
-    const bar = (b: Theme["header"]) => ([["L", b.left], ["C", b.center], ["R", b.right]] as const)
-      .map(([k, v]) => [k, this.fill(v, { page: "&P", pages: "&N" }, amp).trim()]).filter(([, v]) => v).map(([k, v]) => `&${k}${face}${v}`).join("");
-    const t = this.bodySheet;
-    const raw = (v: string | undefined) => v && this.fill(v, { page: "&P", pages: "&N" }, amp);
-    const header = t ? raw(t.header) : bar(theme.header);
-    const footer = t ? raw(t.footer) : bar(theme.footer);
     const c = this.coverSheet;
     return writeXlsx(all.map((g) => {
-      if (g === cover) return g.data(first.get(g)!, raw(c?.header), raw(c?.footer));
-      if (t) this.sides(g, t);
-      return g.data(first.get(g)!, header, footer);
+      if (g === cover) return g.data(first.get(g)!, this.barOf(theme.cover.header, this.raw(c?.header), "header"), this.barOf(theme.cover.footer, this.raw(c?.footer), "footer"));
+      const { frame, bars } = this.grounds.get(g)!;
+      if (frame) this.sides(g, frame);
+      return g.data(first.get(g)!, bars.header, bars.footer);
     }), { font: { name: theme.text.font, size: theme.text.size, color: theme.text.color }, title: [doc.title, doc.subtitle].filter(Boolean).join(" "), author: doc.author });
   }
 
   /** 雛形のページ枠の左右と下の線を、本文のすべてのページに引く */
   sides(g: Grid, t: TemplateSheet): void {
-    const { titleRows, columns } = this.layout;
+    const { titleRows, columns } = this.grounds.get(g)!.layout;
     const left = t.cells.get(`${titleRows},0`)?.style.border?.left;
     const right = t.cells.get(`${titleRows},${columns - 1}`)?.style.border?.right;
     const bottom = t.cells.get(`${t.rowPx.length - 1},0`)?.style.border?.bottom;
@@ -869,7 +909,7 @@ class Renderer {
     });
   }
 
-  location(g: Grid, row: number): string { return `'${g.name.replaceAll("'", "''")}'!${ref(row, this.left)}`; }
+  location(g: Grid, row: number): string { return `'${g.name.replaceAll("'", "''")}'!${ref(row, this.grounds.get(g)?.left ?? this.left)}`; }
 }
 
 /** セクションの先頭に書いた見出し。題のあるページでは、これが題になる */
@@ -880,6 +920,28 @@ const titleOf = (nodes: RootContent[]): Heading | undefined => {
 
 /** front matter に決まった意味がある項目。書かれていなくても注意は出さない */
 const FIELDS = new Set(["title", "subtitle", "client", "author", "version", "date", "document_id"]);
+
+const amp = (v: string) => v.replaceAll("&", "&&");
+
+/** {{body}} と書いたセルの位置 */
+function markerOf(s: TemplateSheet): [number, number] | undefined {
+  const at = [...s.cells].find(([, c]) => cellText(c.value).trim() === "{{body}}")?.[0];
+  return at === undefined ? undefined : at.split(",").map(Number) as [number, number];
+}
+
+/** 1ページに入る行の数。倍率は Excel に決めさせる(横1ページに合わせる)。印刷のときの列の幅は、プリンターの解像度で
+ *  数え直した文字の幅で決まり、画面より数 % 広くなるので、こちらで計算した倍率では最後の列が次のページに送られることがある。
+ *  ここでは、列が広がらないとき(倍率がいちばん大きく、入る行がいちばん少ないとき)の倍率から行数を決める */
+function pageRowsOf(layout: Layout): number {
+  const [short, long] = PAPER[layout.paper]!;
+  const [pw, ph] = layout.orientation === "landscape" ? [long, short] : [short, long];
+  const m = layout.margins;
+  const scale = Math.min(1, ((pw - m.left - m.right) * 96) / (layout.columns * layout.cellW));
+  if (scale < 0.1) throw new SpecError("横のマスが多すぎて、1ページの幅に入りません");
+  const rows = Math.floor(((ph - m.top - m.bottom) * 96 / scale * SAFE_HEIGHT - total(layout.rowPx ?? [])) / layout.cellH);
+  if (rows < 20) throw new SpecError(`1ページに本文が ${rows} 行しか入りません。余白か、雛形の {{body}} より上の行を減らしてください`);
+  return rows;
+}
 
 const cellText = (v: string | Run[] | undefined) => (typeof v === "string" ? v : plain(v ?? []));
 

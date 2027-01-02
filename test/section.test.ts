@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { find, run, texts } from "./helper.ts";
 
 const text = (s: Parameters<typeof texts>[0]) => texts(s).map((c) => c.text);
@@ -193,4 +195,60 @@ test("これから使うために空けてある名前は、デフォルトと�
 
 test("セクションの文字も、方眼1マスに入る大きさに限る", async () => {
   await assert.rejects(run(doc("# 章\n\nx"), { theme: { sections: { a: { text: { size: 12 } } } } }), /sections\.a\.text\.size: 文字が方眼1マスの高さに入りません/);
+});
+
+/** 雛形の「様式」を写して、名前と枠の文字を変えたシートを足す */
+async function twoFrames(): Promise<Uint8Array> {
+  const zip = unzipSync(new Uint8Array(await readFile(new URL("fixtures/customer.xlsx", import.meta.url))));
+  const edit = (path: string, f: (s: string) => string) => { zip[path] = strToU8(f(strFromU8(zip[path]!))); };
+  zip["xl/worksheets/sheet3.xml"] = strToU8(strFromU8(zip["xl/worksheets/sheet2.xml"]!).replace(/<oddFooter>.*?<\/oddFooter>/, "<oddFooter>&amp;C別の枠</oddFooter>").replace("<pageSetup ", '<pageSetup orientation="landscape" '));
+  edit("xl/workbook.xml", (s) => s.replace("</sheets>", '<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="別の様式" sheetId="3" r:id="rId9"/></sheets>'));
+  edit("xl/_rels/workbook.xml.rels", (s) => s.replace("</Relationships>", '<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet3.xml" Id="rId9"/></Relationships>'));
+  return zipSync(zip);
+}
+const BARS = doc("# 章\n\nx", section("a", "文"), section("b", "文"), section("c", "文"));
+
+test("ヘッダーとフッターはデフォルトを継承し、セクションごとに書き換えるか、なしにできる", async () => {
+  const header = { left: "共通", center: "", right: "" }, footer = { left: "", center: "{{page}}", right: "" };
+  const r = await run(BARS, { theme: { header, footer, sections: { a: {}, b: { header: { right: "個別 {{title}}" } }, c: { header: false, footer: "default" } } } });
+  const [chapter, a, b, c] = ["1.章", "a", "b", "c"].map((n) => r.sheet(n));
+  assert.match(chapter!.header!, /^&L.*共通$/);
+  assert.equal(a!.header, chapter!.header);
+  assert.match(b!.header!, /^&R[^L]*個別 甲$/);
+  assert.equal(c!.header || undefined, undefined);
+  for (const s of [a, b, c]) assert.equal(s!.footer, chapter!.footer);
+  assert.equal(r.sheet("表紙").header || undefined, undefined);
+});
+
+test("表紙にもヘッダーとフッターを付けられる", async () => {
+  const r = await run(BARS, { theme: { header: { left: "共通", center: "", right: "" }, cover: { header: "default", footer: { center: "社外秘" } }, sections: { a: {}, b: {}, c: {} } } });
+  assert.equal(r.sheet("表紙").header, r.sheet("1.章").header);
+  assert.match(r.sheet("表紙").footer!, /^&C.*社外秘$/);
+  const t = await run(BARS, { theme: { excelTemplate: "customer.xlsx", cover: { footer: "default" }, sections: { a: {}, b: {}, c: {} } } });
+  assert.equal(t.sheet("表紙").footer, t.sheet("1.章").footer);
+});
+
+test("雛形のページ枠を、セクションごとにほかのシートへ変えるか、なしにできる", async () => {
+  const files = { "two.xlsx": await twoFrames() };
+  const sections = { a: {}, b: { frame: "別の様式" }, c: { frame: false } };
+  const r = await run(BARS, { theme: { excelTemplate: "two.xlsx", sections }, files });
+  const [chapter, a, b, c] = ["1.章", "a", "b", "c"].map((n) => r.sheet(n));
+  assert.equal(a!.footer, chapter!.footer);
+  assert.match(b!.footer!, /別の枠/);
+  assert.equal(b!.orientation, "landscape");
+  assert.equal(chapter!.orientation, "portrait");
+  assert.equal(c!.footer, chapter!.footer);
+  // 枠の文字は4行目まで。なしにすると、本文が上から始まる
+  assert.ok(find(a!, "文").at[0] >= 4);
+  assert.ok(find(c!, "文").at[0] < 4);
+  assert.match(r.xml("xl/workbook.xml"), /Print_Titles"[^>]*>'b'!\$1:\$4</);
+  assert.doesNotMatch(r.xml("xl/workbook.xml"), /Print_Titles"[^>]*>'c'!/);
+  const same = await run(BARS, { theme: { excelTemplate: "two.xlsx", sections: { ...sections, b: { frame: "別の様式", footer: "default" } } }, files });
+  assert.equal(same.sheet("b").footer, chapter!.footer);
+});
+
+test("ないシートを frame に書くと、使えるシートの名前を出して止まる", async () => {
+  await assert.rejects(run(BARS, { theme: { excelTemplate: "customer.xlsx", sections: { a: { frame: "ない" } } } }), /sections\.a\.frame の「ない」.*「様式」/);
+  await assert.rejects(run(BARS, { theme: { sections: { a: { frame: "ない" } } } }), /excelTemplate に/);
+  await assert.rejects(run(BARS, { theme: { sections: { a: { header: true } } } }), /sections\.a\.header: default、false、または/);
 });
