@@ -34,6 +34,16 @@ masugrid spec.md
 
 Mermaid の図は Chrome で描きます。`--allow-scripts=puppeteer` は、その Chrome を一緒に入れるための指定です。図のない原稿なら、Chrome は要りません。「ブラウザーを起動できません」と出たときは、[直し方](https://ibuki-aizawa.github.io/masugrid-docs/getting-started.html#browser)を参照してください。
 
+### Node.js なしで使う(Windows)
+
+[masugrid-windows-x64.zip](https://github.com/ibuki-aizawa/masugrid/releases/latest/download/masugrid-windows-x64.zip)(約 55 MB)をダウンロードして展開します。展開したフォルダーを PowerShell で開き、原稿の Markdown を渡します。
+
+```powershell
+.\masugrid.exe spec.md
+```
+
+Mermaid の図は、PC に入っている Edge か Chrome で描きます。署名を付けていないため、初めて動かすときに Windows の警告が出ることがあります。
+
 ## できること
 
 - 正方形のマスに割り付け、段落や表の行を必要な行数だけ結合する
