@@ -34,9 +34,9 @@
     <a class="logo" href="./" aria-label="Masugrid"><b>M</b><b>a</b><b>s</b><b>u</b><b>g</b><b>r</b><b>i</b><b>d</b></a>
     <nav class="top-nav" aria-label="Masugrid sites">
       <a href="./" aria-current="page">Playground</a>
-      <a href="../../masugrid-themes/">Themes</a>
+      <a href="../../masugrid-themes/en/">Themes</a>
       <a href="../../masugrid-docs/en/">Docs</a>
-      <a href="../../masugrid-studio/">Studio</a>
+      <a href="../../masugrid-studio/en/">Studio</a>
     </nav>
     <a class="top-lang" href="../" lang="ja" hreflang="ja">日本語</a>
     <a class="top-git" href="https://github.com/ibuki-aizawa/masugrid">GitHub</a>
@@ -106,7 +106,7 @@
         </figure>
       </div>
     </div>
-    <p class="to-studio" id="to-studio" hidden>Want to change something in the theme? <a href="../../masugrid-studio/#from=playground" id="studio">Edit it in Masugrid Studio</a></p>
+    <p class="to-studio" id="to-studio" hidden>Want to change something in the theme? <a href="../../masugrid-studio/en/#from=playground" id="studio">Edit it in Masugrid Studio</a></p>
     <noscript><p class="message is-error">You need JavaScript to convert.</p></noscript>
   </section>
 
@@ -128,10 +128,10 @@
     <h2>Custom themes</h2>
     <div class="pair">
       <div>
-        <p>The <a href="../../masugrid-themes/">Theme Gallery</a> has samples such as Corporate Blue with navy bands, the black and white Minimal, the two-color Modern, and Formal with approval and stamp boxes. You can choose any of them under “Theme” above.</p>
+        <p>The <a href="../../masugrid-themes/en/">Theme Gallery</a> has samples such as Corporate Blue with navy bands, the black and white Minimal, the two-color Modern, and Formal with approval and stamp boxes. You can choose any of them under “Theme” above.</p>
         <p>With an Excel file from your client as a template, Masugrid copies its cover and page frame as they are, and fills in the document name, the version and so on. Colors and fonts come from the theme YAML.</p>
         <p>To try this, load the “Client template” sample above. To use your own template, open the theme YAML and the xlsx together.</p>
-        <p>In <a href="../../masugrid-studio/">Masugrid Studio</a>, you can make a theme by designing the cover, headings and tables on screen. You can also import an Excel format and edit it.</p>
+        <p>In <a href="../../masugrid-studio/en/">Masugrid Studio</a>, you can make a theme by designing the cover, headings and tables on screen. You can also import an Excel format and edit it.</p>
       </div>
       <img class="shot" src="customer.png" width="2034" height="960" loading="lazy" alt="The sample converted with a fictional client's template: a cover with a logo, and pages with a frame for the document name and version">
     </div>
@@ -142,7 +142,7 @@
     <div class="pair">
       <div>
         <p>Write the document name and version between the <code>---</code> lines at the top. Each <code>#</code> starts a chapter on its own sheet. Put diagrams in <code>```mermaid</code>.</p>
-        <p>Captions and references use the Japanese words 表 (table) and 図 (figure). Write <code>表: Feature list</code> just before a table to give it a caption, and <code>[表: Feature list]</code> in the text to refer to it. Labels such as the heading of the table of contents are also in Japanese by default. The theme <code>english.yaml</code> in the sample <a href="../../masugrid-docs/en/themes.html#english">changes them to English</a>.</p>
+        <p>Write <code>Table: Feature list</code> just before a table to give it a caption, and <code>[Table: Feature list]</code> in the text to refer to it. Use <code>[Figure: …]</code> for a figure.</p>
         <p>To have an AI write the document, see <a href="../../masugrid-docs/en/ai.html">Writing with AI</a>.</p>
       </div>
 <pre class="code" tabindex="0" aria-label="Example document">---

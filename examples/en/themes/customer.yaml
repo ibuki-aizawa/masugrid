@@ -1,6 +1,6 @@
 # A fictional client's template. The cover and page frame come from customer.xlsx, and everything else from here.
 name: Example Trading template
-extends: english.yaml
+extends: standard
 excelTemplate: customer.xlsx
 
 text:

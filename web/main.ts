@@ -72,7 +72,7 @@ async function addFiles(list: Iterable<File>): Promise<void> {
 
 const loadFile: LoadFile = async (path) => {
   const file = files.get(baseName(path));
-  if (!file) throw Object.assign(new SpecError(t(`${baseName(path)} がありません`, `${baseName(path)} is missing`)), { code: "ENOENT" });
+  if (!file) throw Object.assign(new SpecError(`${baseName(path)} がありません`, `${baseName(path)} is missing`), { code: "ENOENT" });
   return new Uint8Array(await file.arrayBuffer());
 };
 
@@ -147,6 +147,7 @@ async function run(): Promise<void> {
     const text = source.value, theme = themeSelect.value;
     await fromGallery(theme, theme); // 読めなければ、変換を始める前に伝える
     const xlsx = await convert(text, {
+      messages: english ? "en" : "ja",
       theme: theme || undefined,
       loadFile: async (path) => fromGallery(theme, path) ?? loadFile(path),
       renderDiagrams: (sources, theme) => {
@@ -173,7 +174,7 @@ async function run(): Promise<void> {
     for (const step of ["read", "draw", "build"] as const) if ($(`step-${step}`).dataset.state !== "done") stamp(step, "");
     if (!(e instanceof SpecError)) console.error(e);
     const text = (e as Error).message;
-    say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$| is missing$/.test(text) ? `${text}\n${t("「ファイルを開く」から、このファイルも選んでください。", "Use “Open files” to add this file too.")}` : text, true);
+    say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$/.test(e instanceof SpecError ? e.ja : text) ? `${text}\n${t("「ファイルを開く」から、このファイルも選んでください。", "Use “Open files” to add this file too.")}` : text, true);
   } finally {
     // 失敗の原因が版の違いのこともあるので、失敗したときも出す
     notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
@@ -183,22 +184,20 @@ async function run(): Promise<void> {
 
 /** サンプルを読み込む。原稿と一緒に使うファイルも、自分で開いたときと同じように並べる */
 async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
-  // 英語の見本では、「表紙」「目次」などの見出しを英語にするテーマも一緒に使う
-  const used = theme || (english ? "english.yaml" : "");
   const get = async (name: string) => {
     const r = await fetch(`sample/${name}`);
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     return r.blob();
   };
   try {
-    const names = ["screen.png", ...(english ? ["english.yaml"] : []), ...(theme ? ["customer.yaml", "customer.xlsx"] : [])];
+    const names = ["screen.png", ...(theme ? ["customer.yaml", "customer.xlsx"] : [])];
     const [text, ...blobs] = await Promise.all([get("spec.md").then((b) => b.text()), ...names.map(get)]);
     source.value = text!;
     source.scrollTop = 0;
     files.clear();
     names.forEach((name, i) => files.set(name, blobs[i] as Blob));
     showFiles();
-    themeSelect.value = used;
+    themeSelect.value = theme;
     outputName = t("サンプル.xlsx", "sample.xlsx");
     say("");
   } catch (e) {

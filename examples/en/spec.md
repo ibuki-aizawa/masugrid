@@ -28,7 +28,7 @@ This document defines the basic design of the Equipment Lending System, which ma
 
 ## Terms
 
-表: Terms
+Table: Terms
 
 | Term | Meaning |
 | --- | --- |
@@ -42,7 +42,7 @@ This document defines the basic design of the Equipment Lending System, which ma
 
 ## Overview
 
-[図: Overview] shows the configuration.
+[Figure: Overview] shows the configuration.
 
 Users work with the screens in a browser. Notices are sent by a batch job **once a day**.
 
@@ -70,7 +70,7 @@ flowchart LR
 
 ## Feature list
 
-表: Feature list
+Table: Feature list
 
 | ID | Feature | Description | Used by | Priority |
 | :-- | :-- | :-- | :-: | --: |
@@ -106,7 +106,7 @@ sequenceDiagram
 
 ## Lending status
 
-The status changes as shown in [図: Lending status].
+The status changes as shown in [Figure: Lending status].
 
 ```mermaid
 stateDiagram-v2
@@ -151,7 +151,7 @@ erDiagram
 
 ## Table definition: loans
 
-表: Columns of loans
+Table: Columns of loans
 
 | Column | Type | NULL | Description |
 | --- | --- | :-: | --- |
@@ -165,7 +165,7 @@ erDiagram
 
 ## Loan request API
 
-Requests are saved in the form of [表: Columns of loans].
+Requests are saved in the form of [Table: Columns of loans].
 
 See the [HTTP specification](https://www.rfc-editor.org/rfc/rfc9110) for details.
 

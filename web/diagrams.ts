@@ -64,7 +64,7 @@ async function draw(mermaid: Mermaid, code: string, theme: Theme["mermaid"], htm
     const desc = [...svg.children].findLast((n) => n instanceof SVGDescElement)?.textContent;
     const kind = code.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*%%.*$/gm, "").trim().split(/\s/)[0] ?? "";
     const data = await toPng(new XMLSerializer().serializeToString(svg), width, height);
-    return { data, width, height, title, alt: desc || title || t(`Mermaid の図 (${kind})`, `Mermaid diagram (${kind})`) };
+    return { data, width, height, title, alt: desc || title };
   } finally {
     box.remove();
   }

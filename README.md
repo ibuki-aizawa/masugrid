@@ -74,10 +74,8 @@ Captions and references use the Japanese words 表 (table) and 図 (figure). Lab
 
 ## Related projects
 
-- [Masugrid Studio](https://ibuki-aizawa.github.io/masugrid-studio/): write specs and design themes on screen
-- [Theme Gallery](https://ibuki-aizawa.github.io/masugrid-themes/): ready-made themes
-
-Both are in Japanese.
+- [Masugrid Studio](https://ibuki-aizawa.github.io/masugrid-studio/en/): write specs and design themes on screen
+- [Theme Gallery](https://ibuki-aizawa.github.io/masugrid-themes/en/): ready-made themes
 
 ## Development
 

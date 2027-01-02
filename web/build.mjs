@@ -24,7 +24,7 @@ for (const [from, to] of [
   // 英語のページ。プログラムと見た目は日本語のページと同じものを使う
   ...["index.html", "og.png", "standard.png", "customer.png"].map((name) => [`web/en/${name}`, `en/${name}`]),
   ["examples/en/spec.md", "en/sample/spec.md"], ["examples/en/images/screen.png", "en/sample/screen.png"],
-  ...["english.yaml", "customer.yaml", "customer.xlsx"].map((name) => [`examples/en/themes/${name}`, `en/sample/${name}`]),
+  ...["customer.yaml", "customer.xlsx"].map((name) => [`examples/en/themes/${name}`, `en/sample/${name}`]),
 ]) await cp(join(root, from), join(out, to));
 
 // 更新したあとに、ブラウザーに残った古い main.js などを新しいページで使わないように、中身から決まる版を付けて読む
