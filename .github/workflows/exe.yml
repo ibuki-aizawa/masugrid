@@ -7,8 +7,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-  push:
-    branches: [exe-binary] # main に入れる前の試し。最後に消す
 permissions:
   contents: read
 jobs:
