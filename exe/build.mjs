@@ -1,8 +1,10 @@
 // Node.js なしで動く実行ファイルを exe/dist に作る。bun exe/build.mjs で、動かしている OS 向けのものができる。
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { licenses } from "../web/licenses.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const modules = join(root, "node_modules");
@@ -30,8 +32,8 @@ await writeFile(join(root, "exe/dist/pack.txt"), gzipSync(Buffer.concat([length,
 const windows = process.platform === "win32";
 const outfile = join(root, "exe/dist", windows ? "masugrid.exe" : "masugrid");
 const result = await Bun.build({
-  entrypoints: [join(root, "src/cli.ts")], target: "bun",
-  compile: { outfile, aot: !process.env.NO_AOT, ...(windows && { windows: { title: "Masugrid", publisher: "Ibuki Aizawa", version: `${version}.0`, description } }) },
+  entrypoints: [join(root, "src/cli.ts")], target: "bun", metafile: true,
+  compile: { outfile, aot: true, ...(windows && { windows: { title: "Masugrid", publisher: "Ibuki Aizawa", version: `${version}.0`, description } }) },
   plugins: [{
     name: "masugrid",
     setup(b) {
@@ -55,4 +57,19 @@ const result = await Bun.build({
   }],
 });
 if (!result.success) throw new AggregateError(result.logs, "実行ファイルを作れませんでした");
-console.log(`${outfile}: ${((await stat(outfile)).size / 1024 / 1024).toFixed(0)} MB、図の部品 ${files.length} 個`);
+
+// ---- 一緒に配る、著作権表示とライセンスの一覧
+// Mermaid と ZenUML は、依存ライブラリを取り込んだ形で配られているので、依存の先を全部載せる
+const dirs = new Set(["mermaid", "@mermaid-js/mermaid-zenuml", "@mermaid-js/layout-tidy-tree", "@zenuml/core"].map((m) => `node_modules/${m}`));
+for (const dir of dirs) {
+  const { dependencies } = JSON.parse(await readFile(join(root, dir, "package.json"), "utf8"));
+  for (const name of Object.keys(dependencies ?? {}).filter((n) => !n.startsWith("@types/"))) {
+    const inner = `${dir}/node_modules/${name}`;
+    dirs.add(existsSync(join(root, inner)) ? inner : `node_modules/${name}`);
+  }
+}
+const inputs = [...Object.keys(result.metafile.inputs).map((f) => f.replaceAll("\\", "/")), ...files.map((f) => `node_modules/${f}`), ...[...dirs].map((dir) => `${dir}/package.json`)];
+const { text, count } = await licenses(root, inputs);
+const bun = (await readFile(join(root, `exe/licenses/bun@${Bun.version}.md`), "utf8").catch(() => { throw new Error(`Bun ${Bun.version} のライセンスを exe/licenses/bun@${Bun.version}.md に置いてください`); })).trim();
+await writeFile(join(root, "exe/dist/licenses.txt"), `${text}\n${"=".repeat(78)}\n\nBun ${Bun.version}\n入手先: https://github.com/oven-sh/bun/tree/bun-v${Bun.version}\n\n${bun}\n`);
+console.log(`${outfile}: ${((await stat(outfile)).size / 1024 / 1024).toFixed(0)} MB、図の部品 ${files.length} 個、ライブラリ ${count} 個`);

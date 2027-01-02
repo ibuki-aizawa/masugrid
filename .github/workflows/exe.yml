@@ -1,0 +1,98 @@
+# GitHub の Release を公開すると、Node.js なしで動く Windows 用の実行ファイルを作り、その Release に添付する。
+#
+# 手動の実行(Run workflow)は、作って確かめるだけで、添付しない。できたものは実行結果の Artifacts にある。
+# npm への公開(publish.yml)とは別に動くので、こちらが失敗しても npm には公開される。
+name: 実行ファイルを添付
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: [exe-binary] # main に入れる前の試し。最後に消す
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows の実行ファイルを作る
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      EXE: ${{ github.workspace }}\exe\dist\masugrid.exe
+      OUT: ${{ github.workspace }}\out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: タグと package.json の版が同じか確かめる
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $version = "v$((Get-Content package.json | ConvertFrom-Json).version)"
+          if ($env:TAG -ne $version) { throw "タグ($env:TAG)と package.json の版($version)が違うため、添付しません" }
+      - run: npm ci
+      # 版を変えるときは、exe/licenses にその版のライセンスを置く
+      - run: npm install --prefix "$env:RUNNER_TEMP\bun" bun@1.5.0
+      - run: '& "$env:RUNNER_TEMP\bun\node_modules\.bin\bun.cmd" exe/build.mjs'
+      - name: Node.js のない状態で、日本語と空白の入ったフォルダーの原稿を変換してみる
+        run: |
+          New-Item -ItemType Directory "$env:OUT\設計 書" | Out-Null
+          Copy-Item -Recurse examples\* "$env:OUT\設計 書"
+          Set-Location "$env:OUT\設計 書"
+          Rename-Item spec.md 仕様書.md
+          Set-Content 図なし.md "# 章`n`n本文"
+          $env:Path = "C:\Windows\System32;C:\Windows"
+          & $env:EXE --version; if ($LASTEXITCODE) { exit 1 }
+          & $env:EXE 図なし.md; if ($LASTEXITCODE) { exit 1 }
+          & $env:EXE 仕様書.md -o $env:OUT\exe.xlsx; exit $LASTEXITCODE
+      - name: npm 版で変換したものと、中身が同じか確かめる
+        run: |
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          node src/cli.ts "$env:OUT\設計 書\仕様書.md" -o $env:OUT\npm.xlsx --browser $edge; if ($LASTEXITCODE) { exit 1 }
+          node exe/compare.ts $env:OUT\exe.xlsx $env:OUT\npm.xlsx; exit $LASTEXITCODE
+      - name: Edge も Chrome もないときに、案内を出して止まるか確かめる
+        run: |
+          Get-Process msedge*, chrome* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Rename-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application" Application-off
+          Rename-Item "$env:ProgramFiles\Google\Chrome\Application" Application-off
+          $message = & $env:EXE "$env:OUT\設計 書\仕様書.md" -o $env:OUT\ng.xlsx 2>&1 | Out-String
+          $message
+          if ($LASTEXITCODE -ne 1 -or $message -notmatch "Edge も Chrome も見つかりません" -or (Test-Path $env:OUT\ng.xlsx)) { throw "想定と違う(終了コード $LASTEXITCODE)" }
+          # 図のない原稿は、ブラウザーがなくても変換できる
+          & $env:EXE "$env:OUT\設計 書\図なし.md" -o $env:OUT\none.xlsx; exit $LASTEXITCODE
+      # 名前に版を入れない。releases/latest/download/masugrid-windows-x64.zip で、いつも最新を受け取れるようにするため
+      - run: |
+          Compress-Archive exe\dist\masugrid.exe, exe\dist\licenses.txt masugrid-windows-x64.zip
+          Get-Item exe\dist\masugrid.exe, masugrid-windows-x64.zip | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: masugrid-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # Release に書き込める権限は、依存ライブラリのコードを動かさないこのジョブだけに渡す
+  attach:
+    name: Release に添付する
+    if: github.event_name == 'release'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+      - run: gh release upload "$TAG" masugrid-windows-x64.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
