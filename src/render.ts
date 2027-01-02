@@ -89,7 +89,6 @@ class Renderer {
   readonly titles = new Set<RootContent>();
   readonly references: (Rect & { grid: Grid; to: Numbered })[] = [];
   #warned = new Set<string>();
-  /** いま描いている表の見た目。セクションの中だけ変わることがある */
   /** いま描いているセクション */
   #part?: Part;
   /** 章ごとのシートの、いちばん新しい名前 */
