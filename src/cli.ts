@@ -24,14 +24,14 @@ const HELP = {
   en: `Usage: ${name} <spec.md> [-o output.xlsx]
 
   -o, --output <file>   Output file. By default, an .xlsx file next to the input
-  -t, --theme <theme>   Theme name (${themes.join(", ")}) or the path of a YAML file. Overrides theme in the manuscript
-      --ctrf <file>     Test results (CTRF JSON). Overrides ctrf in the manuscript
+  -t, --theme <theme>   Theme name (${themes.join(", ")}) or the path of a YAML file. Overrides theme in the document
+      --ctrf <file>     Test results (CTRF JSON). Overrides ctrf in the document
       --browser <path>  Chrome or Edge used to draw Mermaid diagrams
       --no-sandbox      Turn off the browser sandbox (for running as root in a container)
   -h, --help            Show this help
   -v, --version         Show the version
 
-You can also set the theme with theme: in the front matter of the manuscript.`,
+You can also set the theme with theme: in the front matter of the document.`,
 };
 
 try {

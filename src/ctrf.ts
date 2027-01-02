@@ -130,7 +130,7 @@ export function fillCtrf(doc: Doc, tests: Test[] | undefined, path: string, them
   for (const [c, all] of dates) write(c, Math.max(...all) ? dateOf(Math.max(...all)) : "");
   // 結果のない項目は、まだ手で確かめていないだけのこともある。項番の書き間違いが疑わしいときにだけ、並べて知らせる
   if (found.length && lost.length) warn(`原稿の項番と合わないテストがあります。テスト名の先頭に項番を書くと、表に入ります: ${listed(lost)}${untested.length ? `\n結果が空の項番: ${listed(untested)}` : ""}`,
-    `Some tests don't match any test ID in the manuscript. Start the test name with the ID to put its result in the table: ${listed(lost, "en")}${untested.length ? `\nIDs with no result: ${listed(untested, "en")}` : ""}`);
+    `Some tests don't match any test ID in the document. Start the test name with the ID to put its result in the table: ${listed(lost, "en")}${untested.length ? `\nIDs with no result: ${listed(untested, "en")}` : ""}`);
   if (changed.length) warn(`手で書いた結果と違うため、CTRF の結果に置き換えました: ${listed(changed)}`, `Some results written by hand differed, so the CTRF results replaced them: ${listed(changed, "en")}`);
   if (twice.size) warn(`同じ項番が2回以上あり、同じ結果を入れました。項番を分けてください: ${listed([...twice])}`, `The same test ID appears more than once, so the same result was set. Give each item its own ID: ${listed([...twice], "en")}`);
   if (unknown.size) warn(`手で書いた結果のうち、「${words.passed}」「${words.failed}」「${words.other}」のどれでもないものは、件数では「${words.other}」に入れました: ${listed([...unknown.keys()])}`,

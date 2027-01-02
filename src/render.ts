@@ -845,7 +845,7 @@ class Renderer {
       ({ label, field: ["version", "date", "author", "description"][i]!, width: null, align: i < 3 ? "center" as const : "left" as const }));
     const list = this.doc.revisions;
     for (const c of own ?? []) {
-      if (c.field !== "no" && !list.some((r) => r[c.field])) this.warn(`改訂履歴の「${c.label.replaceAll("\n", "")}」の列は空になります。原稿の revisions に ${c.field} を書いてください`, `The "${c.label.replaceAll("\n", "")}" column of the revision history is empty. Add ${c.field} to revisions in the manuscript`);
+      if (c.field !== "no" && !list.some((r) => r[c.field])) this.warn(`改訂履歴の「${c.label.replaceAll("\n", "")}」の列は空になります。原稿の revisions に ${c.field} を書いてください`, `The "${c.label.replaceAll("\n", "")}" column of the revision history is empty. Add ${c.field} to revisions in the document`);
     }
     const cell = (text: string): Run[] => [{ text }];
     const head = columns.map((c) => cell(c.label));
@@ -925,7 +925,7 @@ class Renderer {
     if (cover) this.grids.push(cover);
     if (doc.revisions.length) {
       const written = parts.some((p) => p.name === "revisions");
-      this.warn(`front matter の revisions は非推奨で、次のメジャーバージョンで使えなくなります。${written ? "原稿に <section class=\"revisions\"> があるので使いませんでした。消してください" : "<section class=\"revisions\"> の中に、表で書いてください"}`, `revisions in the front matter is deprecated and will stop working in the next major version. ${written ? "It was not used because the manuscript has <section class=\"revisions\">. Remove it" : "Write the revision history as a table in <section class=\"revisions\">"}`);
+      this.warn(`front matter の revisions は非推奨で、次のメジャーバージョンで使えなくなります。${written ? "原稿に <section class=\"revisions\"> があるので使いませんでした。消してください" : "<section class=\"revisions\"> の中に、表で書いてください"}`, `revisions in the front matter is deprecated and will stop working in the next major version. ${written ? "It was not used because the document has <section class=\"revisions\">. Remove it" : "Write the revision history as a table in <section class=\"revisions\">"}`);
       if (s.revisions && !written) this.grids.push(this.dressed("revisions", () => this.revisions()));
     }
     // 目次を原稿に書いていなければ、目次に載る最初のページか、図と表の一覧の前に付ける
@@ -1098,7 +1098,7 @@ export async function convert(markdown: string, options: ConvertOptions = {}): P
     const codes = found.filter((n): n is Code => n.type === "code");
     const pictures = new Map<RootContent, Picture | string>();
     if (codes.length) {
-      if (!options.renderDiagrams) throw new SpecError("Mermaid の図がありますが、描画する方法が渡されていません", "The manuscript has Mermaid diagrams, but no way to draw them was given");
+      if (!options.renderDiagrams) throw new SpecError("Mermaid の図がありますが、描画する方法が渡されていません", "The document has Mermaid diagrams, but no way to draw them was given");
       const diagrams = await options.renderDiagrams(codes.map((n) => ({ code: n.value, line: n.position!.start.line })), theme.mermaid);
       codes.forEach((n, i) => {
         const d = diagrams[i]!;

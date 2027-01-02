@@ -19,7 +19,7 @@ export function checkVersion(said: unknown, warn?: Warn): void {
   }
   if (fits(wanted)) return;
   const head = `この原稿は Masugrid ${wanted} 向けです(いま動いているのは ${VERSION})。`, use = `npx masugrid@${wanted} を使うと、${wanted} で変換できます`;
-  const lead = `This manuscript is for Masugrid ${wanted} (you are running ${VERSION}).`, run = `To convert it with ${wanted}, use npx masugrid@${wanted}`;
+  const lead = `This document is for Masugrid ${wanted} (you are running ${VERSION}).`, run = `To convert it with ${wanted}, use npx masugrid@${wanted}`;
   if (!warn) throw new VersionError(`${head}\n${use}。${VERSION} で変換するには、front matter の masugrid を "${VERSION.split(".").slice(0, 2).join(".")}" に変えてください`, `${lead}\n${run}. To convert it with ${VERSION}, change masugrid in the front matter to "${VERSION.split(".").slice(0, 2).join(".")}"`, wanted);
   warn(`${head}見た目が変わっていないか確かめてください。${use}`, `${lead} Check that it still looks right. ${run}`);
 }
