@@ -31,7 +31,9 @@ export function drawSheet(s: TemplateSheet): HTMLElement {
 
   const merges = new Map(s.merges.map((m) => [`${m.row},${m.col}`, m]));
   const covered = new Set<string>();
-  for (const m of s.merges) for (let y = 0; y < m.rows; y++) for (let x = 0; x < m.cols; x++) if (x || y) covered.add(`${m.row + y},${m.col + x}`);
+  const owner = new Map<string, string>();
+  for (const m of s.merges) for (let y = 0; y < m.rows; y++) for (let x = 0; x < m.cols; x++) if (x || y) { covered.add(`${m.row + y},${m.col + x}`); owner.set(`${m.row + y},${m.col + x}`, `${m.row},${m.col}`); }
+  const filled = (row: number, col: number) => Boolean(s.cells.get(owner.get(`${row},${col}`) ?? `${row},${col}`)?.style.fill);
 
   for (const [key, { value, style }] of s.cells) {
     if (covered.has(key)) continue;
@@ -40,6 +42,10 @@ export function drawSheet(s: TemplateSheet): HTMLElement {
     const a = style.border, b = s.cells.get(`${row + rows - 1},${col + cols - 1}`)?.style.border;
     const edges = { left: a?.left, top: a?.top, right: b?.right, bottom: b?.bottom };
     if (!value?.length && !style.fill && !Object.values(edges).some(Boolean)) continue;
+    // 隣のマスと罫線を重ねるために、1px 大きく描く。罫線のない塗りは、はみ出して見えるので、隣も塗ってあるときとシートの端だけにする
+    const right = col + cols, below = row + rows;
+    const wider = !style.fill || Boolean(edges.right ?? edges.top ?? edges.bottom) || right === s.colPx.length || Array.from({ length: rows }, (_, i) => filled(row + i, right)).some(Boolean);
+    const taller = !style.fill || Boolean(edges.bottom ?? edges.left ?? edges.right) || below === s.rowPx.length || Array.from({ length: cols }, (_, i) => filled(below, col + i)).some(Boolean);
     const el = document.createElement("div");
     el.className = "cell";
     const size = (style.font?.size ?? 10) * 96 / 72;
@@ -47,7 +53,7 @@ export function drawSheet(s: TemplateSheet): HTMLElement {
     const align = style.h === "general" ? "left" : style.h;
     Object.assign(el.style, {
       left: `${xs[col]}px`, top: `${ys[row]}px`,
-      width: `${xs[col + cols]! - xs[col]! + 1}px`, height: `${ys[row + rows]! - ys[row]! + 1}px`, // 隣のマスと罫線を重ねる
+      width: `${xs[right]! - xs[col]! + Number(wider)}px`, height: `${ys[below]! - ys[row]! + Number(taller)}px`,
       background: style.fill ? `#${style.fill}` : "",
       borderLeft: line(edges.left), borderTop: line(edges.top), borderRight: line(edges.right), borderBottom: line(edges.bottom),
       alignItems: style.v === "top" ? "start" : style.v === "center" ? "center" : "end",
