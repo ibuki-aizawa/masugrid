@@ -200,6 +200,7 @@ export function readTemplate(data: Uint8Array, warn: (m: string) => void): Templ
           row: Number(kid(from, "row")?.text), col: Number(kid(from, "col")?.text), offsetX: Number(kid(from, "colOff")?.text ?? 0) / EMU, offsetY: Number(kid(from, "rowOff")?.text ?? 0) / EMU,
           width: Number(ext.attrs.cx) / EMU || size?.width || 1, height: Number(ext.attrs.cy) / EMU || size?.height || 1,
           data: zip[file], ext: kind === "png" || kind === "gif" ? kind : "jpeg", alt: kid(pic, "nvPicPr", "cNvPr")?.attrs.descr ?? "",
+          ...(anchor.tag === "twoCellAnchor" && (anchor.attrs.editAs ?? "twoCell") === "twoCell" && { cling: true }),
         });
       }
       if (skipped) warn(`雛形のシート「${s.attrs.name}」にある図形、テキストボックス、グラフなど ${skipped} 個は写せません。セルか PNG の画像にしてください`);

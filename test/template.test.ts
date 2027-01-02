@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { strFromU8, unzipSync } from "fflate";
 import { writeXlsx } from "../src/xlsx.ts";
@@ -56,6 +57,13 @@ test("雛形の書式の値に記号が入っていても、出力の XML に割
   const layout = { columns: 1, cellW: 20, cellH: 20, colPx: [20], rowPx: [20], titleRows: 0, gridlines: false, orientation: "portrait", paper: 9, margins: { left: 1, right: 1, top: 1, bottom: 1 } };
   const book = writeXlsx([{ name: "a", rowCount: 1, cells, merges: [], pictures: [], links: [], breaks: [], firstPage: 1, layout }] as never, { font: { name: "a", size: 11 }, title: "", author: "" });
   assert.ok(!strFromU8(unzipSync(book)["xl/styles.xml"]!).includes("<x a="));
+});
+test("右下もセルに留めた画像は、写したあとも留めたままにする", async () => {
+  const layout = { columns: 20, cellW: 20, cellH: 20, titleRows: 0, gridlines: false, orientation: "portrait", paper: 9, margins: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 } };
+  const png = unzipSync(readFileSync(new URL("./fixtures/customer.xlsx", import.meta.url)))["xl/media/image1.png"]!, at = { row: 1, col: 0, offsetX: 5, offsetY: 0, height: 30, data: png, ext: "png", alt: "" };
+  const book = writeXlsx([{ name: "表紙", rowCount: 5, cells: new Map([["0,0", { value: "{{title}}", style: {} }]]), merges: [], pictures: [{ ...at, width: 395, cling: true }, { ...at, width: 50 }], links: [], breaks: [], firstPage: 1, layout }] as never, { font: { name: "a", size: 11 }, title: "", author: "" });
+  const r = await run("---\ntitle: a\n---\n\n# 章\n\nx", { theme: { excelTemplate: "line.xlsx" }, files: { "line.xlsx": book } }), xml = r.xml("xl/drawings/drawing1.xml");
+  assert.match(xml, /<xdr:twoCellAnchor>.*?<xdr:to><xdr:col>20<\/xdr:col><xdr:colOff>0<\/xdr:colOff><xdr:row>2<\/xdr:row><xdr:rowOff>95250<.*?<xdr:oneCellAnchor>/);
 });
 test("差し込みのあるセルでも、一部の文字だけの書式を保つ。差し込みの途中で書式が変わるときは、1つの書式にまとめる", async () => {
   const layout = { columns: 20, cellW: 20, cellH: 20, titleRows: 0, gridlines: false, orientation: "portrait", paper: 9, margins: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 } };

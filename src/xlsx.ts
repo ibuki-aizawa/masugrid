@@ -15,6 +15,7 @@ export interface Cell { value?: string | Run[]; style: Style }
 export interface Picture {
   row: number; col: number; offsetX: number; offsetY?: number; width: number; height: number; // 位置はセル、大きさは px
   data: Uint8Array; ext: "png" | "jpeg" | "gif"; alt: string;
+  cling?: boolean; // 右下もセルに留める。列の幅は開く環境で少し変わるので、端から端まで引いた線などが、セルとずれないようにする
 }
 export interface Link { row: number; col: number; rows: number; cols: number; url?: string; location?: string }
 export interface SheetData {
@@ -166,11 +167,15 @@ export function writeXlsx(sheets: SheetData[], book: BookOptions): Uint8Array {
         files[`xl/media/${file}`] = [p.data, { level: 0 }];
         imageExts.add(p.ext);
         drels.push(`<Relationship Id="rId${i + 1}" Type="${RNS}/image" Target="../media/${file}"/>`);
-        return `<xdr:oneCellAnchor><xdr:from><xdr:col>${p.col}</xdr:col><xdr:colOff>${Math.round(p.offsetX * EMU)}</xdr:colOff><xdr:row>${p.row}</xdr:row><xdr:rowOff>${Math.round((p.offsetY ?? 0) * EMU)}</xdr:rowOff></xdr:from>` +
-          `<xdr:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/>` +
+        const mark = (at: number, n: number, px: (i: number) => number): [number, number] => { let i = 0; while (i < n && at >= px(i)) at -= px(i++); return [i, Math.round(at * EMU)]; };
+        const before = (n: number, px: (i: number) => number) => Array.from({ length: n }, (_, i) => px(i)).reduce((a, b) => a + b, 0), wide = (i: number) => o.colPx?.[i] ?? o.cellW, high = (i: number) => o.rowPx?.[i] ?? o.cellH;
+        const [col, colOff] = mark(before(p.col, wide) + p.offsetX + p.width, o.colPx?.length ?? o.columns, wide), [row, rowOff] = mark(before(p.row, high) + (p.offsetY ?? 0) + p.height, Math.max(s.rowCount, p.row + 1), high);
+        const kind = p.cling ? "twoCellAnchor" : "oneCellAnchor";
+        return `<xdr:${kind}><xdr:from><xdr:col>${p.col}</xdr:col><xdr:colOff>${Math.round(p.offsetX * EMU)}</xdr:colOff><xdr:row>${p.row}</xdr:row><xdr:rowOff>${Math.round((p.offsetY ?? 0) * EMU)}</xdr:rowOff></xdr:from>` +
+          (p.cling ? `<xdr:to><xdr:col>${col}</xdr:col><xdr:colOff>${colOff}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${rowOff}</xdr:rowOff></xdr:to>` : `<xdr:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/>`) +
           `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="図 ${i + 1}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
           `<xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-          `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`;
+          `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(p.width * EMU)}" cy="${Math.round(p.height * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:${kind}>`;
       }).join("");
       put(`xl/drawings/drawing${d}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${RNS}">${anchors}</xdr:wsDr>`);
       put(`xl/drawings/_rels/drawing${d}.xml.rels`, `${HEAD}<Relationships xmlns="${REL}">${drels.join("")}</Relationships>`);
