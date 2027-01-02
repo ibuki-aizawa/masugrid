@@ -62,12 +62,12 @@
     <div class="panel" id="source-panel">
       <div class="panel-head">
         <h2><label for="source">原稿</label></h2>
-        <div class="samples">見本を入れる:
+        <div class="samples">サンプルを入れる:
           <button type="button" class="link" id="sample-standard">標準</button>
           <button type="button" class="link" id="sample-customer">お客様の様式</button>
         </div>
       </div>
-      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="ここに Markdown を貼り付けるか、ファイルを置いてください"></textarea>
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="ここに Markdown を貼り付けるか、ファイルをドロップしてください"></textarea>
       <div class="attach">
         <button type="button" class="button" id="open">ファイルを開く</button>
         <input type="file" id="picker" multiple hidden>
@@ -101,8 +101,8 @@
       <div class="tabs" id="tabs" role="tablist" aria-label="シート" hidden></div>
       <div class="stage is-empty" id="stage" role="tabpanel" tabindex="0" aria-label="変換した Excel の表示">
         <figure class="before">
-          <img src="standard.png" width="2034" height="960" alt="見本を変換した例。表紙、目次、表と図のある章">
-          <figcaption>見本を変換して印刷した例です。「Excel に変換」を押すと、ここに各シートが出ます。</figcaption>
+          <img src="standard.png" width="2034" height="960" alt="サンプルを変換した例。表紙、目次、表と図のある章">
+          <figcaption>サンプルを変換して印刷した例です。「Excel に変換」を押すと、ここに各シートが出ます。</figcaption>
         </figure>
       </div>
     </div>
@@ -128,10 +128,10 @@
     <h2>カスタムテーマ</h2>
     <div class="pair">
       <div>
-        <p><a href="../masugrid-themes/">テーマギャラリー</a>に、紺の帯の Corporate Blue、白黒の Minimal、2色の Modern、承認欄と押印欄が付く Formal の見本があります。気に入ったものは、上の画面の「テーマ」でそのまま選べます。</p>
+        <p><a href="../masugrid-themes/">テーマギャラリー</a>に、紺の帯の Corporate Blue、白黒の Minimal、2色の Modern、承認欄と押印欄が付く Formal のサンプルがあります。気に入ったものは、上の画面の「テーマ」でそのまま選べます。</p>
         <p>お客様から渡された Excel を雛形にすると、表紙とページ枠をそのまま写し、文書名や版数を差し込みます。色やフォントは、テーマの YAML で変えられます。</p>
-        <p>上の画面で「お客様の様式」の見本を入れると、試せます。自分の雛形を使うときは、テーマの YAML と xlsx を一緒に開いてください。</p>
-        <p><a href="../masugrid-studio/">Masugrid Studio</a> では、表紙、見出し、表の見た目を画面で決めて、テーマを作れます。Excel の様式を取り込んで直すこともできます。</p>
+        <p>上の画面で「お客様の様式」のサンプルを入れると、試せます。自分の雛形を使うときは、テーマの YAML と xlsx を一緒に開いてください。</p>
+        <p><a href="../masugrid-studio/">Masugrid Studio</a> では、表紙、見出し、表のスタイルを画面で決めて、テーマを作れます。Excel の様式をインポートして編集することもできます。</p>
       </div>
       <img class="shot" src="customer.png" width="2034" height="960" loading="lazy" alt="架空のお客様の様式を雛形にした例。ロゴ入りの表紙と、文書名や版数の枠が付いたページ">
     </div>
@@ -169,7 +169,7 @@ flowchart LR
     <h2>CLI のインストール</h2>
     <div class="pair">
       <div>
-        <p>コマンドでも変換できます。仕様書を Git で管理し、提出のときだけ Excel にする使い方に向いています。Node.js 22.18 以上が必要です。</p>
+        <p>CLI でも変換できます。仕様書を Git で管理し、提出のときだけ Excel にする使い方に向いています。Node.js 22.18 以上が必要です。</p>
         <p>テーマの書き方やプログラムからの使い方は、<a href="../masugrid-docs/">Docs</a> にあります。</p>
       </div>
 <pre class="code" tabindex="0" aria-label="コマンド">npm install -g masugrid --allow-scripts=puppeteer

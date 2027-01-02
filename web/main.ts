@@ -180,7 +180,7 @@ async function run(): Promise<void> {
   }
 }
 
-/** 見本を読み込む。原稿と一緒に使うファイルも、自分で開いたときと同じように並べる */
+/** サンプルを読み込む。原稿と一緒に使うファイルも、自分で開いたときと同じように並べる */
 async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
   const get = async (name: string) => {
     const r = await fetch(`sample/${name}`);
@@ -196,10 +196,10 @@ async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
     names.forEach((name, i) => files.set(name, blobs[i] as Blob));
     showFiles();
     themeSelect.value = theme;
-    outputName = "見本.xlsx";
+    outputName = "サンプル.xlsx";
     say("");
   } catch (e) {
-    say(`見本を読み込めません。通信を確かめてください。\n${(e as Error).message}`, true);
+    say(`サンプルを読み込めません。通信を確かめてください。\n${(e as Error).message}`, true);
   }
 }
 
@@ -210,7 +210,7 @@ async function toStudio(): Promise<void> {
   await keep({ text, theme, output: outputName, files: [...files] });
   if (openStudio(handoff)) return;
   takeKept();
-  say("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「見本の原稿」に貼り付けてください。", true);
+  say("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「原稿を編集」に貼り付けてください。", true);
   message.scrollIntoView({ block: "center" }); // リンクは、この文より下にある
 }
 
@@ -243,7 +243,7 @@ async function addGallery(): Promise<void> {
   if (kept?.theme.startsWith(PREFIX)) themeSelect.value = kept.theme;
   if (themeSelect.selectedIndex < 0) themeSelect.value = "";
   if (!wanted || kept) return;
-  await sample; // 見本を読み込むと、テーマの選択が元に戻る
+  await sample; // サンプルを読み込むと、テーマの選択が元に戻る
   // ギャラリーの「このテーマで試す」から来たときは、そのテーマで変換した所まで見せる
   const value = PREFIX + wanted;
   if (![...themeSelect.options].some((o) => o.value === value)) { say("選んだテーマをギャラリーから読み込めません。通信を確かめて開き直すか、ほかのテーマを選んでください。", true); return; }

@@ -115,7 +115,7 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   assert.deepEqual(await names(), ["画面_帳票 設計書.xlsx をダウンロード", "画面_帳票 設計書.xlsx"]);
   await write("# 章\n\n本文\n");
   assert.equal(await convert(), "変換しました。");
-  assert.deepEqual(await names(), ["見本.xlsx をダウンロード", "見本.xlsx"]);
+  assert.deepEqual(await names(), ["サンプル.xlsx をダウンロード", "サンプル.xlsx"]);
   await writeFile(join(dir, "受入試験.md"), "# 章\n\n本文\n");
   await (await page.$("input#picker"))!.uploadFile(join(dir, "受入試験.md"));
   await page.waitForFunction(() => !(document.getElementById("picker") as HTMLInputElement).value);
