@@ -181,7 +181,7 @@ test("自動の目次にも、セクションの見た目が効く", async () =>
   assert.deepEqual([color("目次"), color("1. 章")], ["AA0000", "334455"]);
 });
 
-test("これから使うために空けてある名前は、本文と同じ見た目にして知らせる。ほかの名前は知らせない", async () => {
+test("これから使うために空けてある名前は、デフォルトと同じ見た目にして知らせる。ほかの名前は知らせない", async () => {
   for (const name of ["cover", "default", "figures", "tables"]) {
     const r = await run(doc("# 章\n\nx", section(name, "# 別\n\ny")), { theme: { sections: { [name]: {} } } });
     assert.deepEqual(r.names, ["表紙", "目次", "1.章", "2.別"]);

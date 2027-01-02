@@ -697,9 +697,9 @@ class Renderer {
     const lost = this.#columns?.list.filter((c) => !this.#columns!.found.has(c)) ?? [];
     if (lost.length) this.warn(`${part.line} 行目: <section class="${part.name}"> の表に、テーマの columns に書かれた列がありません: ${lost.map((c) => c.label.replaceAll("\n", "")).join("、")}`);
     if (RESERVED.get(part.name) === "held") {
-      this.warn(`${part.line} 行目: 「${part.name}」は、これから働きを付けるために空けてある名前です。いまは本文と同じように出力しますが、ほかの名前にしてください`);
+      this.warn(`${part.line} 行目: 「${part.name}」は、これから働きを付けるために空けてある名前です。いまはデフォルトと同じように出力しますが、ほかの名前にしてください`);
     } else if (!RESERVED.has(part.name) && !Object.hasOwn(this.theme.sections, part.name)) {
-      this.warn(`${part.line} 行目: テーマの sections に「${part.name}」がないため、<section class="${part.name}"> は本文と同じ見た目にしました`);
+      this.warn(`${part.line} 行目: テーマの sections に「${part.name}」がないため、<section class="${part.name}"> はデフォルトと同じ見た目にしました`);
     }
     this.#part = this.#columns = this.#filled = undefined;
   }
