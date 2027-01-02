@@ -70,7 +70,11 @@ export function drawSheet(s: TemplateSheet): HTMLElement {
       });
       if (plain) { text.textContent = value; flags(text, style.font ?? {}); }
       else for (const r of value) { const span = document.createElement("span"); span.textContent = r.text; flags(span, r); text.append(span); }
-      if (style.rotation === 255) text.style.writingMode = "vertical-rl";
+      // 縦書きは、行が右端から並び、textAlign は上下に効く。Excel と同じように、左右は横位置、上下は縦位置に合わせ、英数字も立てる
+      if (style.rotation === 255) {
+        el.style.justifyContent = align === "center" ? "center" : align === "right" ? "end" : "start";
+        Object.assign(text.style, { writingMode: "vertical-rl", textOrientation: "upright", flex: "none", padding: "0 2px", textAlign: style.v === "center" ? "center" : style.v === "bottom" ? "right" : "left" });
+      }
       el.append(text);
     }
     root.append(el);
