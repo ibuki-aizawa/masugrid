@@ -25,6 +25,15 @@ test("文書名から、保存できるファイル名を作る", () => {
   for (const title of ["", " \n ", "\u202e"]) assert.equal(xlsxName(title), undefined);
 });
 
+test("日本語と英語のページは、同じ部品でできている", async () => {
+  const [ja, en] = await Promise.all(["web/index.html", "web/en/index.html"].map((f) => readFile(f, "utf8"))) as [string, string];
+  const parts = (html: string) => [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(parts(en), parts(ja));
+  for (const pattern of [/http-equiv="Content-Security-Policy" content="[^"]+"/, /<link rel="alternate" hreflang="ja" href="[^"]+">\n<link rel="alternate" hreflang="en" href="[^"]+">/, /<link rel="icon"[^\n]+/]) assert.equal(en.match(pattern)![0], ja.match(pattern)![0]);
+  assert.match(ja, /<html lang="ja">[^]+<a class="top-lang" href="en\/"/);
+  assert.match(en, /<html lang="en">[^]+<a class="top-lang" href="\.\.\/"/);
+});
+
 test("Web の変換画面は、見本をコマンド版と同じマスの Excel にし、よそと通信しない", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す", timeout: 90_000 }, async (t) => {
   await promisify(execFile)(process.execPath, ["web/build.mjs"]);
   const gallery: Record<string, string | Uint8Array | undefined> = {
@@ -36,7 +45,7 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   let studio: string | undefined;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://x").pathname;
-    const path = url.replace(/^\/masugrid\//, "").replace(/^$/, "index.html");
+    const path = url.replace(/^\/masugrid\//, "").replace(/(^|\/)$/, "$1index.html");
     const data = url === "/masugrid-studio/" ? studio : url.startsWith("/masugrid-themes/")
       ? gallery[url.slice("/masugrid-themes/".length)]
       : await readFile(join("web/dist", normalize(`/${path}`))).catch(() => undefined);
@@ -171,6 +180,38 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   await page.goBack({ waitUntil: "networkidle0" });
   assert.deepEqual(await page.evaluate(() => [(document.getElementById("source") as HTMLTextAreaElement).value, (document.getElementById("theme") as HTMLSelectElement).value, history.state]), [manuscript, "gallery:red", null]);
   outside.length = 0; // Studio のページを開いた分
+
+  // 英語のページは、同じプログラムで英語の言葉を出し、英語のサンプルを変換する
+  const japanese = () => page.evaluate(() => {
+    const found: string[] = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement!.closest(".top-lang, #write, #theme optgroup, script")) found.push(node.textContent!);
+    for (const e of document.querySelectorAll("[aria-label], [title], [alt], [placeholder], [label]")) for (const name of ["aria-label", "title", "alt", "placeholder", "label"]) found.push(e.getAttribute(name) ?? "");
+    return found.filter((text) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(text));
+  });
+  await page.goto(`${origin}/masugrid/en/`, { waitUntil: "networkidle0" });
+  assert.deepEqual(await options(), ["赤い見出し", "消えたテーマ", "枠のテーマ"]);
+  assert.equal(await convert(), "Converted.");
+  assert.deepEqual(await names(), ["Download Equipment Lending System.xlsx", "Equipment Lending System.xlsx"]);
+  assert.deepEqual(await page.$$eval("#tabs button", (list) => list.slice(0, 4).map((e) => e.textContent)), ["Cover", "Revision history", "Contents", "1.Introduction"]);
+  assert.deepEqual(await japanese(), []);
+  await page.click("#sample-customer");
+  await page.waitForFunction(() => document.querySelectorAll("#files li").length === 4);
+  assert.equal(await convert(), "Converted.");
+  assert.deepEqual(await japanese(), []);
+  await write(" ");
+  await page.click("#convert");
+  assert.equal(await page.$eval("#message", (e) => e.textContent), "The document is empty. Paste some Markdown or open a file.");
+  await write("# Chapter\n\n![Screen](img/b.png)\n");
+  assert.match((await convert())!, /b\.png.*Use “Open files” to add this file too\.$/s);
+  await page.select("#theme", "standard");
+  await write("# Chapter\n\nText\n");
+  assert.equal(await convert(), "Converted.");
+  await page.focus("#studio");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.title === "Studio");
+  assert.equal(page.url(), `${origin}/masugrid-studio/#from=playground`);
+  await page.goto(`${origin}/masugrid/`, { waitUntil: "networkidle0" });
+  outside.length = 0;
 
   // ギャラリーを読めないときは、その分だけが使えない
   await page.select("#theme", "gallery:gone");

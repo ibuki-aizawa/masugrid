@@ -13,7 +13,7 @@ Keep your specs as Markdown in Git, and turn them into Excel only when you hand 
 
 Masugrid takes the Excel formatting off your hands, so that every developer can focus on their real work ([our mission](https://ibuki-aizawa.github.io/masugrid-docs/en/mission.html)).
 
-- **Try it:** the [Playground](https://ibuki-aizawa.github.io/masugrid/) runs entirely in your browser and never uploads your document.
+- **Try it:** the [Playground](https://ibuki-aizawa.github.io/masugrid/en/) runs entirely in your browser and never uploads your document.
 - **Learn more:** [Masugrid Docs](https://ibuki-aizawa.github.io/masugrid-docs/en/)
 
 > Masugrid is a prototype under development. Check the print preview in Excel before you submit a workbook. The configuration format may still change.

@@ -1,5 +1,6 @@
 // 画面の明るさ。端末の設定に合わせ、右上のボタンで変えられる。
 // 開いた瞬間に明るい画面が光らないように、main.ts と分けて、描き始める前に読み込む。
+// module ではない script なので、ほかのファイルを読み込まずに1つにまとまるようにする。
 export {};
 
 const KEY = "masugrid-mode";
@@ -16,7 +17,7 @@ function apply(): void {
   const button = document.getElementById("mode");
   if (!button) return;
   button.hidden = false;
-  button.title = dark ? "明るい画面にする" : "暗い画面にする";
+  button.title = (root.lang === "en" ? ["Switch to light mode", "Switch to dark mode"] : ["明るい画面にする", "暗い画面にする"])[dark ? 0 : 1]!;
   button.setAttribute("aria-label", button.title);
 }
 

@@ -1,0 +1,16 @@
+# English labels for the cover, the table of contents, captions and so on.
+name: English labels
+extends: standard
+
+labels:
+  cover: Cover
+  revisions: Revision history
+  toc: Contents
+  body: Body
+  figure: "Figure {n}  {text}"
+  table: "Table {n}  {text}"
+  version: "Version {{version}}"
+  documentId: "Document No. {{document_id}}"
+  revisionColumns: [Version, Date, Author, Changes]
+  coverInfo: [Document No., Version, Date, Author]
+ctrf: { passed: Passed, failed: Failed, other: Not run }

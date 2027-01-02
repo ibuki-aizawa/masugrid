@@ -5,6 +5,7 @@ import { parseSpec } from "../src/parse.ts";
 import { renderDiagrams } from "./diagrams.ts";
 import { xlsxName } from "./filename.ts";
 import { fromGallery, listThemes, PREFIX } from "./gallery.ts";
+import { english, t } from "./lang.ts";
 import { drawSheet, readSheets } from "./preview.ts";
 import { keep, openStudio, pack, takeKept } from "./studio.ts";
 
@@ -16,10 +17,10 @@ const message = $("message"), notes = $("notes"), chips = $("files"), tabs = $("
 /** 原稿から使うファイル。鍵は、フォルダーを含まない名前 */
 const files = new Map<string, Blob>();
 /** 原稿に文書名がないときの、できた Excel の名前 */
-let outputName = "仕様書.xlsx";
+let outputName = t("仕様書.xlsx", "spec.xlsx");
 /** テーマの選択肢のうち、ギャラリーの分 */
 const galleryGroup = document.createElement("optgroup");
-galleryGroup.label = "ギャラリー";
+galleryGroup.label = t("ギャラリー", "Theme Gallery");
 
 const baseName = (path: string) => path.replace(/^.*[\\/]/, "");
 /** テスト結果(CTRF)の JSON。テーマの一覧には出さない */
@@ -31,8 +32,8 @@ function showFiles(): void {
     const li = document.createElement("li");
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.textContent = "外す";
-    remove.setAttribute("aria-label", `${name} を外す`);
+    remove.textContent = t("外す", "Remove");
+    remove.setAttribute("aria-label", t(`${name} を外す`, `Remove ${name}`));
     remove.onclick = () => { files.delete(name); showFiles(); };
     li.append(name, remove);
     return li;
@@ -65,13 +66,13 @@ async function addFiles(list: Iterable<File>): Promise<void> {
       files.set(file.name, file);
       showFiles();
       if (isTheme(file.name)) themeSelect.value = file.name;
-    } else say(`${file.name} は使えません。Markdown の原稿、PNG・JPEG・GIF の画像、テーマの YAML、雛形の xlsx を選んでください。`, true);
+    } else say(t(`${file.name} は使えません。Markdown の原稿、PNG・JPEG・GIF の画像、テーマの YAML、雛形の xlsx を選んでください。`, `${file.name} can't be used. Choose a Markdown document, PNG, JPEG or GIF images, a theme YAML, or an xlsx template.`), true);
   }
 }
 
 const loadFile: LoadFile = async (path) => {
   const file = files.get(baseName(path));
-  if (!file) throw Object.assign(new SpecError(`${baseName(path)} がありません`), { code: "ENOENT" });
+  if (!file) throw Object.assign(new SpecError(t(`${baseName(path)} がありません`, `${baseName(path)} is missing`)), { code: "ENOENT" });
   return new Uint8Array(await file.arrayBuffer());
 };
 
@@ -80,11 +81,11 @@ function say(text: string, isError = false): void {
   message.classList.toggle("is-error", isError);
 }
 
-/** 押印欄。終わった工程に「済」を押す */
+/** 押印欄。終わった工程に「済」(英語では OK)を押す */
 function stamp(step: "read" | "draw" | "build", state: "" | "now" | "done", text = ""): void {
   const el = $(`step-${step}`);
   el.dataset.state = state;
-  el.querySelector(".stamp")!.textContent = state === "done" ? "済" : text;
+  el.querySelector(".stamp")!.textContent = state === "done" ? t("済", "OK") : text;
 }
 
 function showSheets(xlsx: Uint8Array): void {
@@ -134,11 +135,11 @@ function fit(): void {
 new ResizeObserver(fit).observe(stage);
 
 async function run(): Promise<void> {
-  if (!source.value.trim()) { say("原稿が空です。Markdown を貼り付けるか、ファイルを開いてください。", true); source.focus(); return; }
+  if (!source.value.trim()) { say(t("原稿が空です。Markdown を貼り付けるか、ファイルを開いてください。", "The document is empty. Paste some Markdown or open a file."), true); source.focus(); return; }
   convertButton.disabled = true;
   download.hidden = true;
   notes.replaceChildren();
-  say("変換しています…");
+  say(t("変換しています…", "Converting…"));
   stamp("read", "now"); stamp("draw", ""); stamp("build", "");
   const warnings: string[] = [];
   try {
@@ -160,11 +161,11 @@ async function run(): Promise<void> {
     if (download.href) URL.revokeObjectURL(download.href);
     download.href = URL.createObjectURL(new Blob([xlsx as Uint8Array<ArrayBuffer>], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     download.download = name;
-    download.textContent = `${name} をダウンロード`;
+    download.textContent = t(`${name} をダウンロード`, `Download ${name}`);
     download.hidden = false;
     showSheets(xlsx);
     studioLine.hidden = false;
-    say(warnings.length ? `変換しました。注意が ${warnings.length} 件あります。` : "変換しました。");
+    say(warnings.length ? t(`変換しました。注意が ${warnings.length} 件あります。`, `Converted with ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}.`) : t("変換しました。", "Converted."));
   } catch (e) {
     tabs.hidden = true; // 前に変換した Excel を、今の原稿の結果と見間違えないように消す
     stage.replaceChildren();
@@ -172,7 +173,7 @@ async function run(): Promise<void> {
     for (const step of ["read", "draw", "build"] as const) if ($(`step-${step}`).dataset.state !== "done") stamp(step, "");
     if (!(e instanceof SpecError)) console.error(e);
     const text = (e as Error).message;
-    say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$/.test(text) ? `${text}\n「ファイルを開く」から、このファイルも選んでください。` : text, true);
+    say(/画像を読めません|雛形を読めません|テーマ .* を読めません|がありません$| is missing$/.test(text) ? `${text}\n${t("「ファイルを開く」から、このファイルも選んでください。", "Use “Open files” to add this file too.")}` : text, true);
   } finally {
     // 失敗の原因が版の違いのこともあるので、失敗したときも出す
     notes.replaceChildren(...warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
@@ -182,24 +183,26 @@ async function run(): Promise<void> {
 
 /** サンプルを読み込む。原稿と一緒に使うファイルも、自分で開いたときと同じように並べる */
 async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
+  // 英語の見本では、「表紙」「目次」などの見出しを英語にするテーマも一緒に使う
+  const used = theme || (english ? "english.yaml" : "");
   const get = async (name: string) => {
     const r = await fetch(`sample/${name}`);
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     return r.blob();
   };
   try {
-    const names = ["screen.png", ...(theme ? ["customer.yaml", "customer.xlsx"] : [])];
+    const names = ["screen.png", ...(english ? ["english.yaml"] : []), ...(theme ? ["customer.yaml", "customer.xlsx"] : [])];
     const [text, ...blobs] = await Promise.all([get("spec.md").then((b) => b.text()), ...names.map(get)]);
     source.value = text!;
     source.scrollTop = 0;
     files.clear();
     names.forEach((name, i) => files.set(name, blobs[i] as Blob));
     showFiles();
-    themeSelect.value = theme;
-    outputName = "サンプル.xlsx";
+    themeSelect.value = used;
+    outputName = t("サンプル.xlsx", "sample.xlsx");
     say("");
   } catch (e) {
-    say(`サンプルを読み込めません。通信を確かめてください。\n${(e as Error).message}`, true);
+    say(`${t("サンプルを読み込めません。通信を確かめてください。", "Can't load the sample. Check your connection.")}\n${(e as Error).message}`, true);
   }
 }
 
@@ -208,9 +211,9 @@ async function toStudio(): Promise<void> {
   const text = source.value, theme = themeSelect.value;
   const handoff = await pack(text, theme, themeSelect.selectedOptions[0]?.text ?? "", async (path) => fromGallery(theme, path) ?? loadFile(path));
   await keep({ text, theme, output: outputName, files: [...files] });
-  if (openStudio(handoff)) return;
+  if (openStudio(handoff, $<HTMLAnchorElement>("studio").href)) return;
   takeKept();
-  say("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「原稿を編集」に貼り付けてください。", true);
+  say(t("原稿が大きいか、ブラウザーの設定のため、Studio に引き継げません。Studio を開いて「原稿を編集」に貼り付けてください。", "Can't hand the document over to Studio, because it is too large or because of your browser settings. Open Studio and paste it into the document there."), true);
   message.scrollIntoView({ block: "center" }); // リンクは、この文より下にある
 }
 
@@ -246,7 +249,7 @@ async function addGallery(): Promise<void> {
   await sample; // サンプルを読み込むと、テーマの選択が元に戻る
   // ギャラリーの「このテーマで試す」から来たときは、そのテーマで変換した所まで見せる
   const value = PREFIX + wanted;
-  if (![...themeSelect.options].some((o) => o.value === value)) { say("選んだテーマをギャラリーから読み込めません。通信を確かめて開き直すか、ほかのテーマを選んでください。", true); return; }
+  if (![...themeSelect.options].some((o) => o.value === value)) { say(t("選んだテーマをギャラリーから読み込めません。通信を確かめて開き直すか、ほかのテーマを選んでください。", "Can't load the theme from the gallery. Check your connection and reload the page, or choose another theme."), true); return; }
   themeSelect.value = value;
   await run();
   $("result").scrollIntoView();

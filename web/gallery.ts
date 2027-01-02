@@ -1,8 +1,9 @@
 // テーマのギャラリー(masugrid-themes)から、一覧と、選ばれたテーマの YAML と Excel テンプレートを読む。
 // 同じ GitHub Pages の隣に置いてあるので、通信先をこのサイトだけに限ったまま読める。
 import { SpecError } from "../src/index.ts";
+import { root, t } from "./lang.ts";
 
-const BASE = new URL("../masugrid-themes/", document.baseURI);
+const BASE = new URL("../masugrid-themes/", root());
 /** テーマを作るファイルの名前と、大きさの上限。ギャラリーの決まりと同じ */
 const FILES: Record<string, number> = { "theme.yaml": 20_000, "template.xlsx": 2_000_000 };
 /** テーマの選択肢の値に付ける印。開いたファイルの名前と重ならない */
@@ -37,8 +38,8 @@ async function loadTheme(path: string, max: number): Promise<Uint8Array> {
   let data = loaded.get(path);
   if (!data) {
     try { data = new Uint8Array(await (await get(path)).arrayBuffer()); }
-    catch (e) { throw new SpecError(`ギャラリーのテーマを読み込めません。通信を確かめるか、ほかのテーマを選んでください。\n${(e as Error).message}`); }
-    if (data.length > max) throw new SpecError("ギャラリーのテーマが大きすぎます。ほかのテーマを選んでください。");
+    catch (e) { throw new SpecError(`${t("ギャラリーのテーマを読み込めません。通信を確かめるか、ほかのテーマを選んでください。", "Can't load the theme from the gallery. Check your connection or choose another theme.")}\n${(e as Error).message}`); }
+    if (data.length > max) throw new SpecError(t("ギャラリーのテーマが大きすぎます。ほかのテーマを選んでください。", "The theme in the gallery is too large. Choose another theme."));
     loaded.set(path, data);
   }
   return data;

@@ -1,0 +1,194 @@
+<!doctype html>
+<!-- 日本語版は ../index.html。直すときは両方を直す -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Masugrid: Convert Markdown specs to Excel hōganshi</title>
+<meta name="description" content="An open-source tool that converts Markdown specifications, Mermaid diagrams included, into the grid-style Excel workbooks that Japanese clients expect. Try it here without uploading your document.">
+<link rel="canonical" href="https://ibuki-aizawa.github.io/masugrid/en/">
+<link rel="alternate" hreflang="ja" href="https://ibuki-aizawa.github.io/masugrid/">
+<link rel="alternate" hreflang="en" href="https://ibuki-aizawa.github.io/masugrid/en/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Masugrid">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://ibuki-aizawa.github.io/masugrid/en/">
+<meta property="og:title" content="Masugrid: Convert Markdown specs to Excel hōganshi">
+<meta property="og:description" content="An open-source tool that converts Markdown specs, Mermaid diagrams included, into grid-style Excel workbooks. Try it in your browser without uploading anything.">
+<meta property="og:image" content="https://ibuki-aizawa.github.io/masugrid/en/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The heading “Convert Markdown specs to Excel hōganshi”">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' fill='%23fff' stroke='%2316324a' stroke-width='2'/%3E%3Cpath d='M16 1v30M1 16h30' stroke='%2316324a' stroke-width='2'/%3E%3Crect x='17' y='17' width='13' height='13' fill='%23d03a2b'/%3E%3C/svg%3E">
+<script src="../mode.js"></script>
+<link rel="stylesheet" href="../style.css">
+<script type="module" src="../main.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="logo" href="./" aria-label="Masugrid"><b>M</b><b>a</b><b>s</b><b>u</b><b>g</b><b>r</b><b>i</b><b>d</b></a>
+    <nav class="top-nav" aria-label="Masugrid sites">
+      <a href="./" aria-current="page">Playground</a>
+      <a href="../../masugrid-themes/">Themes</a>
+      <a href="../../masugrid-docs/en/">Docs</a>
+      <a href="../../masugrid-studio/">Studio</a>
+    </nav>
+    <a class="top-lang" href="../" lang="ja" hreflang="ja">日本語</a>
+    <a class="top-git" href="https://github.com/ibuki-aizawa/masugrid">GitHub</a>
+    <button type="button" class="mode" id="mode" hidden></button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1>
+        <span>Masugrid -&nbsp;</span><span>Convert Markdown&nbsp;</span><span>specs to Excel&nbsp;</span><span>hōganshi</span>
+      </h1>
+      <p class="lead">
+        <span>Masugrid is an open-source tool that converts specifications written in Markdown into <i>Excel hōganshi</i>, the graph-paper style workbooks that many Japanese clients expect as deliverables.</span>
+        <span>Mermaid diagrams are turned into images and placed on the page.</span>
+        <span>Everything runs in this browser. Your document and the Excel file are never uploaded.</span>
+      </p>
+    </div>
+  </section>
+
+  <section class="wrap tool" aria-label="Convert">
+    <div class="panel" id="source-panel">
+      <div class="panel-head">
+        <h2><label for="source">Document</label></h2>
+        <div class="samples">Samples:
+          <button type="button" class="link" id="sample-standard">Standard</button>
+          <button type="button" class="link" id="sample-customer">Client template</button>
+        </div>
+      </div>
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste Markdown here, or drop files"></textarea>
+      <div class="attach">
+        <button type="button" class="button" id="open">Open files</button>
+        <input type="file" id="picker" multiple hidden>
+        <p class="hint">Choose your .md together with the images, the theme YAML and the xlsx template that it uses.</p>
+      </div>
+      <ul class="files" id="files" aria-label="Files used with the document"></ul>
+    </div>
+
+    <div class="action">
+      <div class="theme">
+        <label for="theme">Theme</label>
+        <select id="theme">
+          <option value="">As set in the document</option>
+          <option value="standard">standard</option>
+          <option value="mono">mono (for black and white)</option>
+        </select>
+      </div>
+      <button type="button" class="button primary" id="convert" disabled>Convert to Excel</button>
+      <ol class="seals" aria-label="Progress">
+        <li id="step-read"><span class="seal-name">Text</span><span class="stamp"></span></li>
+        <li id="step-draw"><span class="seal-name">Figures</span><span class="stamp"></span></li>
+        <li id="step-build"><span class="seal-name">Excel</span><span class="stamp"></span></li>
+      </ol>
+      <a class="button download" id="download" hidden>Download</a>
+    </div>
+
+    <div class="panel result" id="result">
+      <div class="panel-head"><h2>Converted Excel</h2></div>
+      <p class="message" id="message" role="status"></p>
+      <ul class="notes" id="notes"></ul>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Sheets" hidden></div>
+      <div class="stage is-empty" id="stage" role="tabpanel" tabindex="0" aria-label="Converted Excel">
+        <figure class="before">
+          <img src="standard.png" width="2034" height="960" alt="The converted sample: the cover, the table of contents, and a chapter with a table and a diagram">
+          <figcaption>The sample, converted and printed. Press “Convert to Excel” to see each sheet here.</figcaption>
+        </figure>
+      </div>
+    </div>
+    <p class="to-studio" id="to-studio" hidden>Want to change something in the theme? <a href="../../masugrid-studio/#from=playground" id="studio">Edit it in Masugrid Studio</a></p>
+    <noscript><p class="message is-error">You need JavaScript to convert.</p></noscript>
+  </section>
+
+  <section class="wrap band" id="about">
+    <h2>Features</h2>
+    <table class="spec">
+      <tr><th scope="row">Grid layout</th><td>Lays out text and tables on square cells, merging as many as each paragraph or table row needs.</td></tr>
+      <tr><th scope="row">Cover and contents</th><td>Creates a cover with approval stamp boxes, a revision history, and a table of contents with page numbers and links.</td></tr>
+      <tr><th scope="row">Chapters</th><td>Puts each chapter on its own sheet and numbers the headings.</td></tr>
+      <tr><th scope="row">Figures</th><td>Places Mermaid diagrams and images, and numbers them, as in “Figure 1”.</td></tr>
+      <tr><th scope="row">Tables and references</th><td>Gives tables a number and a caption, as in “Table 1”, and links to figures and tables from the text by number.</td></tr>
+      <tr><th scope="row">Printing</th><td>Fits the page width, and breaks pages without splitting figures or table rows.</td></tr>
+    </table>
+    <h3>Not supported yet</h3>
+    <p>Footnotes, math, SVG and WebP images, and images on the web. Diagrams are placed as images, so you can't edit them as Excel shapes. Masugrid is a prototype under development. Check the print preview in Excel before you submit a workbook.</p>
+  </section>
+
+  <section class="wrap band">
+    <h2>Custom themes</h2>
+    <div class="pair">
+      <div>
+        <p>The <a href="../../masugrid-themes/">Theme Gallery</a> has samples such as Corporate Blue with navy bands, the black and white Minimal, the two-color Modern, and Formal with approval and stamp boxes. You can choose any of them under “Theme” above.</p>
+        <p>With an Excel file from your client as a template, Masugrid copies its cover and page frame as they are, and fills in the document name, the version and so on. Colors and fonts come from the theme YAML.</p>
+        <p>To try this, load the “Client template” sample above. To use your own template, open the theme YAML and the xlsx together.</p>
+        <p>In <a href="../../masugrid-studio/">Masugrid Studio</a>, you can make a theme by designing the cover, headings and tables on screen. You can also import an Excel format and edit it.</p>
+      </div>
+      <img class="shot" src="customer.png" width="2034" height="960" loading="lazy" alt="The sample converted with a fictional client's template: a cover with a logo, and pages with a frame for the document name and version">
+    </div>
+  </section>
+
+  <section class="wrap band" id="write">
+    <h2>Syntax</h2>
+    <div class="pair">
+      <div>
+        <p>Write the document name and version between the <code>---</code> lines at the top. Each <code>#</code> starts a chapter on its own sheet. Put diagrams in <code>```mermaid</code>.</p>
+        <p>Captions and references use the Japanese words 表 (table) and 図 (figure). Write <code>表: Feature list</code> just before a table to give it a caption, and <code>[表: Feature list]</code> in the text to refer to it. Labels such as the heading of the table of contents are also in Japanese by default. The theme <code>english.yaml</code> in the sample <a href="../../masugrid-docs/en/themes.html#english">changes them to English</a>.</p>
+        <p>To have an AI write the document, see <a href="../../masugrid-docs/en/ai.html">Writing with AI</a>.</p>
+      </div>
+<pre class="code" tabindex="0" aria-label="Example document">---
+title: Equipment Lending System
+subtitle: Basic Design
+version: 1.0
+approval: [Approved, Reviewed, Prepared]
+---
+
+# Introduction
+
+## Purpose
+
+Record each loan, from request to return.
+
+```mermaid
+flowchart LR
+  accTitle: Loan process
+  Request --&gt; Approve --&gt; Lend --&gt; Return
+```</pre>
+    </div>
+  </section>
+
+  <section class="wrap band">
+    <h2>Install the CLI</h2>
+    <div class="pair">
+      <div>
+        <p>You can also convert from the command line. Keep your specs in Git, and turn them into Excel only when you hand them over. Requires Node.js 22.18 or later.</p>
+        <p>See the <a href="../../masugrid-docs/en/">Docs</a> for how to write a theme and how to call Masugrid from a program.</p>
+      </div>
+<pre class="code" tabindex="0" aria-label="Commands">npm install -g masugrid --allow-scripts=puppeteer
+masugrid spec.md</pre>
+    </div>
+  </section>
+
+  <section class="wrap band">
+    <h2>Your data</h2>
+    <p>The document, images, templates and the Excel file stay in this browser's memory. They are neither uploaded nor saved, so they are gone when you close the page. If you change the brightness with the button at the top right, only that choice is kept in this browser. When you press “Edit it in Masugrid Studio”, the document, the theme and the files used with them are placed in this tab to hand them over. They are gone when you close the tab, but once you edit in Studio, the document also stays in this browser as a draft. The page is set up so that it can't send anything to other sites. The gallery themes under “Theme” come from a collection on the same GitHub Pages. Only the list, when you open the page, and the settings of the theme you choose are loaded. This page is hosted on GitHub Pages, so GitHub may record your IP address when you open it and which themes are loaded.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Masugrid is open source under the <a href="https://github.com/ibuki-aizawa/masugrid/blob/main/LICENSE">Apache License 2.0</a>.</p>
+    <p>For the copyright notices and licenses of the libraries on this page, and where to get the source code of elkjs (EPL-2.0), see the <a href="../licenses.txt">list of licenses</a>.</p>
+  </div>
+</footer>
+</body>
+</html>
