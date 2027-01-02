@@ -4,7 +4,7 @@ import { convert, SpecError, type LoadFile } from "../src/index.ts";
 import { parseSpec } from "../src/parse.ts";
 import { renderDiagrams } from "./diagrams.ts";
 import { xlsxName } from "./filename.ts";
-import { listThemes, loadTheme, PREFIX } from "./gallery.ts";
+import { fromGallery, listThemes, PREFIX } from "./gallery.ts";
 import { drawSheet, readSheets } from "./preview.ts";
 import { keep, openStudio, pack, takeKept } from "./studio.ts";
 
@@ -144,10 +144,10 @@ async function run(): Promise<void> {
   try {
     await new Promise((r) => setTimeout(r)); // 押したことが画面に出てから始める
     const text = source.value, theme = themeSelect.value;
-    const fromGallery = theme.startsWith(PREFIX) ? await loadTheme(theme) : undefined;
+    await fromGallery(theme, theme); // 読めなければ、変換を始める前に伝える
     const xlsx = await convert(text, {
       theme: theme || undefined,
-      loadFile: async (path) => (fromGallery && path === theme ? fromGallery : loadFile(path)),
+      loadFile: async (path) => fromGallery(theme, path) ?? loadFile(path),
       renderDiagrams: (sources, theme) => {
         stamp("read", "done");
         return renderDiagrams(sources, theme, (done, total) => stamp("draw", done === total ? "done" : "now", `${done}/${total}`));
@@ -206,7 +206,7 @@ async function loadSample(theme: "" | "customer.yaml"): Promise<void> {
 /** 今の原稿とテーマを持って、Studio へ移る。戻るボタンで帰ってきたときのために、ここの様子も残す */
 async function toStudio(): Promise<void> {
   const text = source.value, theme = themeSelect.value;
-  const handoff = await pack(text, theme, themeSelect.selectedOptions[0]?.text ?? "", async (path) => (theme.startsWith(PREFIX) && path === theme ? loadTheme(theme) : loadFile(path)));
+  const handoff = await pack(text, theme, themeSelect.selectedOptions[0]?.text ?? "", async (path) => fromGallery(theme, path) ?? loadFile(path));
   await keep({ text, theme, output: outputName, files: [...files] });
   if (openStudio(handoff)) return;
   takeKept();

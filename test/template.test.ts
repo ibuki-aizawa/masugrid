@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { strFromU8, unzipSync } from "fflate";
+import { writeXlsx } from "../src/xlsx.ts";
 import { find, run, texts } from "./helper.ts";
 
 const theme = { excelTemplate: "customer.xlsx" };
@@ -47,4 +49,11 @@ test("front matter にない差し込みは空にして、一度だけ注意を�
 test("使えない雛形は、理由を出して止まる", async () => {
   await assert.rejects(run("x", { theme: { excelTemplate: "nai.xlsx" } }), /雛形を読めません/);
   await assert.rejects(run("x", { theme: { excelTemplate: "bad.xlsx" }, files: { "bad.xlsx": "zip ではない" } }), /パスワードのない/);
+});
+test("雛形の書式の値に記号が入っていても、出力の XML に割り込まない", () => {
+  const evil = '"/><x a="', edge = { line: evil, color: evil } as never;
+  const cells = new Map([["0,0", { value: "a", style: { font: { name: "a", size: 11, color: evil }, fill: evil, border: { left: edge }, h: evil as never, v: evil as never } }]]);
+  const layout = { columns: 1, cellW: 20, cellH: 20, colPx: [20], rowPx: [20], titleRows: 0, gridlines: false, orientation: "portrait", paper: 9, margins: { left: 1, right: 1, top: 1, bottom: 1 } };
+  const book = writeXlsx([{ name: "a", rowCount: 1, cells, merges: [], pictures: [], links: [], breaks: [], firstPage: 1, layout }] as never, { font: { name: "a", size: 11 }, title: "", author: "" });
+  assert.ok(!strFromU8(unzipSync(book)["xl/styles.xml"]!).includes("<x a="));
 });

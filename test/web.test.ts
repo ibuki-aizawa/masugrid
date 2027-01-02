@@ -27,8 +27,10 @@ test("文書名から、保存できるファイル名を作る", () => {
 
 test("Web の変換画面は、見本をコマンド版と同じマスの Excel にし、よそと通信しない", { skip: !process.env.TEST_BROWSER && "TEST_BROWSER=1 のときだけ、本物のブラウザーで試す", timeout: 90_000 }, async (t) => {
   await promisify(execFile)(process.execPath, ["web/build.mjs"]);
-  const gallery: Record<string, string | undefined> = {
-    "index.json": JSON.stringify({ format: 1, themes: [{ id: "red", name: "赤い見出し" }, { id: "../bad", name: "通さない" }, { id: "gone", name: "消えたテーマ" }] }),
+  const gallery: Record<string, string | Uint8Array | undefined> = {
+    "index.json": JSON.stringify({ format: 1, themes: [{ id: "red", name: "赤い見出し" }, { id: "../bad", name: "通さない" }, { id: "gone", name: "消えたテーマ" }, { id: "book", name: "枠のテーマ", template: "template.xlsx" }] }),
+    "themes/book/theme.yaml": "name: 枠のテーマ\nexcelTemplate: template.xlsx\n",
+    "themes/book/template.xlsx": await readFile("examples/themes/customer.xlsx"),
     "themes/red/theme.yaml": "name: 赤い見出し\nheadings:\n  h1: { color: C00000, fill: FFEEEE }\n",
   };
   let studio: string | undefined;
@@ -134,7 +136,7 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
 
   // ギャラリーのテーマ
   const options = () => page.$$eval("#theme optgroup option", (os) => os.map((o) => o.textContent));
-  assert.deepEqual(await options(), ["赤い見出し", "消えたテーマ"]);
+  assert.deepEqual(await options(), ["赤い見出し", "消えたテーマ", "枠のテーマ"]);
   await write("# 章\n\n本文\n");
   await page.select("#theme", "gallery:red");
   assert.equal(await convert(), "変換しました。");
@@ -146,10 +148,18 @@ test("Web の変換画面は、見本をコマンド版と同じマスの Excel 
   assert.equal(await page.$eval("#theme", (e) => (e as HTMLSelectElement).value), "gallery:red");
   assert.deepEqual({ outside, errors }, { outside: [], errors: [] });
 
+  // Excel テンプレートの付いたテーマは、表紙と枠ごと使い、Studio にも渡す
+  await write("---\ntitle: 枠の題\nvariables: { project_code: P-1 }\n---\n\n# 章\n\n本文\n");
+  await page.select("#theme", "gallery:book");
+  assert.equal(await convert(), "変換しました。");
+  await page.click("#tabs button:first-child");
+  assert.ok(await page.$eval("#stage", (e) => e.querySelectorAll("img").length === 1 && e.textContent!.includes("P-1")));
+
   // Studio には原稿とテーマをこのタブの中だけで渡し、戻ると原稿とテーマが残っている
   studio = "<!doctype html><title>Studio</title><link rel=icon href=data:,>";
   const manuscript = "---\ntitle: 題\n---\n\n# 章\n\n渡す本文\n";
   await write(manuscript);
+  await page.select("#theme", "gallery:red");
   const offered = () => page.$eval("#to-studio", (e) => (e as HTMLElement).checkVisibility());
   assert.equal(await offered(), true);
   await page.focus("#studio");

@@ -71,7 +71,7 @@ class Pool {
 
 function fontXml(f: Font, nameTag: "name" | "rFont"): string {
   const flags = `${f.bold ? "<b/>" : ""}${f.italic ? "<i/>" : ""}${f.strike ? "<strike/>" : ""}`;
-  const color = `<color rgb="FF${f.color ?? "000000"}"/>`;
+  const color = `<color rgb="FF${esc(f.color ?? "000000")}"/>`;
   const size = `<sz val="${f.size}"/>`;
   const u = f.underline ? "<u/>" : "";
   const name = `<${nameTag} val="${esc(f.name!)}"/>`;
@@ -90,12 +90,12 @@ class Styles {
 
   id(s: Style): number {
     const font = this.fonts.add(`<font>${fontXml({ ...this.#base, ...s.font }, "name")}</font>`);
-    const fill = s.fill ? this.fills.add(`<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+    const fill = s.fill ? this.fills.add(`<fill><patternFill patternType="solid"><fgColor rgb="FF${esc(s.fill)}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
     const b = s.border;
     const side = (name: "left" | "right" | "top" | "bottom") =>
-      b?.[name] ? `<${name} style="${b[name].line}"><color rgb="FF${b[name].color}"/></${name}>` : `<${name}/>`;
+      b?.[name] ? `<${name} style="${esc(b[name].line)}"><color rgb="FF${esc(b[name].color)}"/></${name}>` : `<${name}/>`;
     const border = b ? this.borders.add(`<border>${side("left")}${side("right")}${side("top")}${side("bottom")}<diagonal/></border>`) : 0;
-    const align = `<alignment horizontal="${s.h ?? "left"}" vertical="${s.v ?? "center"}"${s.rotation ? ` textRotation="${s.rotation}"` : ""}${s.wrap ? ' wrapText="1"' : ""}${s.indent ? ` indent="${s.indent}"` : ""}/>`;
+    const align = `<alignment horizontal="${esc(s.h ?? "left")}" vertical="${esc(s.v ?? "center")}"${s.rotation ? ` textRotation="${s.rotation}"` : ""}${s.wrap ? ' wrapText="1"' : ""}${s.indent ? ` indent="${s.indent}"` : ""}/>`;
     // numFmt 49 は文字列。編集しても「1-2」などが日付に化けない
     return this.xfs.add(`<xf numFmtId="49" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}</xf>`);
   }
