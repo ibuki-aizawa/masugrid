@@ -119,10 +119,10 @@ class Renderer {
     this.template = template;
     if (template) {
       this.coverSheet = template.sheets.find((s) => s.name === theme.labels.cover);
-      // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になる
+      // ほかのセクションが名前で指しているシートは、そのセクションのもの。残りの最初のシートがデフォルトの枠になり、残りがなければデフォルトの枠はない
       const claimed = new Set(Object.values(theme.sections).map((x) => x.frame));
       const sheets = template.sheets.filter((s) => markerOf(s));
-      const body = sheets.find((s) => !claimed.has(s.name)) ?? sheets[0];
+      const body = sheets.find((s) => !claimed.has(s.name));
       if (!this.coverSheet && !body) throw new SpecError(`Excel の雛形に、「${theme.labels.cover}」という名前のシートも、{{body}} と書いたセルもありません`);
       this.base = this.groundOf(body);
     } else this.base = this.groundOf();
