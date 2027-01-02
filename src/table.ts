@@ -19,7 +19,7 @@ const LEFT = "<<", UP = "^^";
 /** 区切りの行を2つ書いたときに、2つめを探す範囲。データの中の「---」の行を取り違えないため */
 const MAX_HEADS = 4;
 
-export function readTable(n: Table): TableShape {
+export function readTable(n: Table, warn: (message: string) => void = () => {}): TableShape {
   const count = n.children[0]!.children.length;
   let rows = n.children.map((r) => Array.from({ length: count }, (_, i) => r.children[i]));
   const lineOf = (row: number) => rows[row]!.find((c) => c)?.position?.start.line ?? n.position?.start.line;
@@ -36,9 +36,8 @@ export function readTable(n: Table): TableShape {
     for (const [x, cell] of row.entries()) {
       const m = mark(cell);
       const from = m === LEFT ? areas[y]![x - 1] : m === UP ? areas[y - 1]?.[x] : undefined;
-      if (m && !from) {
-        throw new SpecError(`${lineOf(y)} 行目: 「${m}」の${m === LEFT ? "左" : "上"}に、結合する相手のセルがありません。この文字をそのまま出すときは「\\${m}」と書いてください`);
-      }
+      // 結合を知らずに書いた演算子の表などでも、変換を止めない
+      if (m && !from) warn(`${lineOf(y)} 行目: 「${m}」の${m === LEFT ? "左" : "上"}に、結合する相手のセルがないため、文字のまま出しました。文字として出すときは「\\${m}」と書いてください`);
       const area = from ?? { row: y, col: x, rows: 1, cols: 1 };
       area.rows = Math.max(area.rows, y - area.row + 1);
       area.cols = Math.max(area.cols, x - area.col + 1);

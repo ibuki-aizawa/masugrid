@@ -499,7 +499,7 @@ class Renderer {
   }
 
   table(g: Grid, n: Table, col: number, cols: number): void {
-    const { cells, areas, heads } = readTable(n);
+    const { cells, areas, heads } = readTable(n, (m) => { if (!this.#warned.has(m)) this.warn(m); this.#warned.add(m); });
     const rows = cells.map((r) => r.map((c) => (c ? this.runs(c.children) : [])));
     const align = n.align?.map((a) => a ?? undefined) ?? [];
     const filled = this.#filled?.node === n ? this.#filled.rows : 0;

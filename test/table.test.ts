@@ -61,10 +61,17 @@ test("\\<< と `<<` と \\^^ は、結合せずに文字のまま出す", async 
   const s = await chapter("| 演算子 | 意味 |\n| --- | --- |\n| 左シフト | \\<< |\n| 左 | `<<` |\n| \\^^ | べき |");
   assert.deepEqual(texts(s).slice(3).map((c) => c.text), ["左シフト", "<<", "左", "<<", "^^", "べき"]);
 });
-test("相手のない結合や、長方形にならない結合は、行番号つきで止まる", async () => {
+test("相手のない << と ^^ は、文字のまま出して知らせる", async () => {
+  const first = await run("# 章\n\n| 演算子 | 意味 |\n| --- | --- |\n| << | 左シフト |\n| >> | 右シフト |");
+  assert.deepEqual(texts(first.sheet("1.章")).slice(3).map((c) => c.text), ["<<", "左シフト", ">>", "右シフト"]);
+  assert.equal(first.warnings.length, 1);
+  assert.match(first.warnings[0]!, /^5 行目: 「<<」の左に/);
+  const head = await run("# 章\n\n| ^^ | b |\n| --- | --- |\n| 1 | 2 |");
+  assert.ok(find(head.sheet("1.章"), "^^"));
+  assert.match(head.warnings[0]!, /^3 行目: 「\^\^」の上に/);
+});
+test("長方形にならない結合は、行番号つきで止まる", async () => {
   const table = (rows: string) => chapter(`| a | b |\n| --- | --- |\n${rows}`);
-  await assert.rejects(table("| << | 1 |"), /5 行目: 「<<」の左に/);
-  await assert.rejects(chapter("| ^^ | b |\n| --- | --- |"), /3 行目: 「\^\^」の上に/);
   await assert.rejects(table("| 一 | << |\n| ^^ | 1 |"), /6 行目: 結合した範囲が長方形になりません/);
 });
 test("縦に結合したセルの長い文字は、行を高くして収める", async () => {
