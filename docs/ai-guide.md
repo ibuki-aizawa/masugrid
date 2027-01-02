@@ -1,6 +1,6 @@
 # Masugrid 用の仕様書の書き方（AI に渡す案内）
 
-この文書は、仕様書の Markdown を書く AI に、そのまま渡すためのものです。使い方は [README](../README.md#ai-に仕様書を書いてもらう) にあります。
+この文書は、仕様書の Markdown を書く AI に、そのまま渡すためのものです。使い方は [Docs](https://ibuki-aizawa.github.io/masugrid-docs/ai.html) にあります。
 
 ここから下は、AI への指示です。
 
