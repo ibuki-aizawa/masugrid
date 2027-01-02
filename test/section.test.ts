@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { find, run, texts } from "./helper.ts";
+
+const text = (s: Parameters<typeof texts>[0]) => texts(s).map((c) => c.text);
+const section = (name: string, body: string) => `<section class="${name}">\n\n${body}\n\n</section>`;
+const TOC = `<section class="toc">\n{{ toc }}\n</section>`;
+const REVISIONS = section("revisions", "| 版 | 日付 | 担当 | 改訂内容 |\n| --- | --- | --- | --- |\n| 1.10 | 2027-01-02 | 山田 | 初版 |");
+const doc = (...parts: string[]) => `---\ntitle: 甲\n---\n\n${parts.join("\n\n")}\n`;
+
+test("Masugrid を意識していない Markdown でも、表紙と目次の付いた文書になる", async () => {
+  const r = await run("# Design Doc\n\nHello.\n\n## Goals\n\n- a\n- b\n\n## Plan\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n");
+  assert.deepEqual(r.names, ["表紙", "目次", "本文", "1.Goals", "2.Plan"]);
+  find(r.sheet("表紙"), "Design Doc");
+  assert.deepEqual(r.warnings, []);
+});
+
+test("セクションは独立したシートになり、書いた順に並ぶ", async () => {
+  const r = await run(doc(REVISIONS, "# はじめに\n\n前の文", section("glossary", "# 用語\n\n用語の文"), "# 次の章\n\n後の文"), { theme: { sections: { glossary: {} } } });
+  assert.deepEqual(r.names, ["表紙", "改訂履歴", "目次", "1.はじめに", "2.用語", "3.次の章"]);
+  assert.deepEqual(r.warnings, []);
+  assert.ok(!text(r.sheet("1.はじめに")).includes("用語の文"));
+  assert.ok(!text(r.sheet("2.用語")).includes("後の文"));
+});
+
+test("改訂履歴は表で書ける。1.10 を数に変えず、front matter で書いたときと同じ見た目になる", async () => {
+  const cells = (s: Parameters<typeof texts>[0]) => [[...s.cells].map(([at, c]) => [at, c]), s.merges];
+  const now = await run(doc(REVISIONS, "# 章\n\nx"));
+  const old = await run("---\ntitle: 甲\nrevisions:\n  - { version: 1.10, date: 2027-01-02, author: 山田, description: 初版 }\n---\n\n# 章\n\nx\n");
+  find(now.sheet("改訂履歴"), "1.10");
+  assert.deepEqual(cells(now.sheet("改訂履歴")), cells(old.sheet("改訂履歴")));
+  assert.deepEqual(now.names, old.names);
+  assert.deepEqual(now.warnings, []);
+  assert.equal(old.warnings.length, 1);
+  assert.match(old.warnings[0]!, /front matter の revisions は非推奨.*<section class="revisions">/);
+});
+
+test("改訂履歴をセクションと front matter の両方に書くと、セクションだけを使う", async () => {
+  const r = await run(`---\ntitle: 甲\nrevisions:\n  - { version: 9, description: 使わない }\n---\n\n${REVISIONS}\n\n# 章\n\nx\n`);
+  assert.deepEqual(r.names, ["表紙", "改訂履歴", "目次", "1.章"]);
+  assert.ok(!text(r.sheet("改訂履歴")).includes("使わない"));
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0]!, /使いませんでした/);
+});
+
+test("目次は書いた位置に1つだけ作り、あとの章のページ番号とリンクを付ける", async () => {
+  const r = await run(doc("# 前書き\n\nx", TOC, "# 本編\n\n## 節\n\nx"));
+  assert.deepEqual(r.names, ["表紙", "1.前書き", "目次", "2.本編"]);
+  const s = r.sheet("目次"), all = text(s);
+  assert.equal(all[0], "目次");
+  for (const t of ["前書き", "本編", "節"]) assert.ok(all.some((x) => x.includes(t)), t);
+  const page = (t: string) => { const row = texts(s).find((c) => c.text.includes(t))!.at[0]; return texts(s).filter((c) => c.at[0] === row).at(-1)!.text; };
+  assert.deepEqual([page("前書き"), page("本編")], ["2", "4"]);
+  assert.match(r.xml("xl/worksheets/sheet3.xml"), /<hyperlink [^>]*location="[^"]*2\.本編[^"]*"/);
+  assert.deepEqual(r.warnings, []);
+});
+
+test("目次の差し込みは、前後に空の行があってもなくても、ほかの名前のセクションの中でもよい", async () => {
+  for (const toc of [TOC, section("toc", "{{ toc }}"), `<section class="toc">{{toc}}</section>`]) {
+    assert.deepEqual((await run(doc(toc, "# 章\n\nx"))).names, ["表紙", "目次", "1.章"]);
+  }
+  const r = await run(doc(section("front", "# この文書について\n\n読み方です。\n\n{{ toc }}"), "# 章\n\nx"), { theme: { sections: { front: { numbering: false, toc: false } } } });
+  assert.deepEqual(r.names, ["表紙", "この文書について", "1.章"]);
+  assert.ok(text(r.sheet("この文書について")).some((x) => x.includes("章")));
+});
+
+test("目次を省く設定は自動の目次だけに効き、セクションで書いた目次は残る。段の深さはテーマで決める", async () => {
+  const body = "# 章\n\n## 節\n\n### 項\n\nx";
+  assert.ok(!(await run(doc(body), { theme: { sheets: { toc: false } } })).names.includes("目次"));
+  const at = async (depth: number) => text((await run(doc(TOC, body), { theme: { sheets: { toc: false }, sections: { toc: { depth } } } })).sheet("目次")).join("/");
+  assert.doesNotMatch(await at(1), /節/);
+  assert.match(await at(2), /節/);
+  assert.doesNotMatch(await at(2), /項/);
+  assert.match(await at(3), /項/);
+});
+
+test("セクションごとに、題、番号、目次に載せるか、列、空の行、表の色を決められる", async () => {
+  const theme = { sections: { glossary: { title: "用語集", numbering: false, toc: false, rows: 6, table: { headFill: "FFF2CC" }, columns: [{ label: "用語", width: 8, align: "center" }, { label: "意味" }] } } };
+  const r = await run(doc(section("glossary", "| 用語 | 意味 |\n| --- | --- |\n| 備品 | 貸出の対象 |"), "# 章\n\n| a | b |\n| --- | --- |\n| 1 | 2 |"), { theme });
+  assert.deepEqual(r.names, ["表紙", "用語集", "目次", "1.章"]);
+  const s = r.sheet("用語集"), head = find(s, "用語"), fill = (x: typeof head) => x.style.fill;
+  assert.equal(text(s)[0], "用語集");
+  assert.equal(s.merges.find((m) => m.row === head.at[0] && m.col === head.at[1])!.cols, 8);
+  assert.equal(find(s, "備品").style.h, "center");
+  assert.match(String(fill(head)), /FFF2CC/);
+  assert.doesNotMatch(String(fill(find(r.sheet("1.章"), "a"))), /FFF2CC/);
+  let n = 0;
+  while (s.cells.get(`${head.at[0] + 1 + n},${head.at[1]}`)?.style.border?.left) n++;
+  assert.equal(n, 6);
+  assert.ok(!text(r.sheet("目次")).some((x) => x.includes("用語")));
+  assert.deepEqual(r.warnings, []);
+});
+
+test("題のあるセクションでは、先頭の見出しの文字が題になる", async () => {
+  const r = await run(doc(section("revisions", "# 変更履歴\n\n| 版 |\n| --- |\n| 1 |"), "# 章\n\nx"));
+  assert.deepEqual(r.names, ["表紙", "変更履歴", "目次", "1.章"]);
+  assert.equal(text(r.sheet("変更履歴")).filter((x) => x === "変更履歴" || x === "改訂履歴").length, 1);
+});
+
+test("同じ名前を何度も使え、章の中の見出しの番号は続く", async () => {
+  const screen = (t: string) => section("screen", `## ${t}\n\n${t}の文`);
+  const r = await run(doc("# 画面\n\n一覧", screen("貸出"), screen("返却"), "## まとめ\n\n最後の文"), { theme: { sections: { screen: {} } } });
+  assert.deepEqual(r.names, ["表紙", "目次", "1.画面", "1.1 貸出", "1.2 返却", "1.画面(2)"]);
+  assert.ok(text(r.sheet("1.画面(2)")).some((x) => x.includes("1.3") && x.includes("まとめ")) );
+  assert.deepEqual(r.warnings, []);
+});
+
+test("章ごとにシートを分けない設定でも、セクションは別のシートになる", async () => {
+  const r = await run(doc("# 甲章\n\nx", section("note", "# 乙章\n\nx"), "# 丙章\n\nx"), { theme: { sheets: { splitByChapter: false }, sections: { note: {} } } });
+  assert.equal(r.names.length, 5);
+  assert.equal(r.names[3], "2.乙章");
+});
+
+test("セクションの中の見出しや図表も、番号とリンクで参照できる", async () => {
+  const r = await run(doc("# 章\n\n[表: 用語の一覧]を見る\n\n[用語](#用語)を見る", section("glossary", "# 用語\n\n表: 用語の一覧\n\n| a |\n| --- |\n| 1 |")), { theme: { sections: { glossary: {} } } });
+  assert.ok(text(r.sheet("1.章")).some((x) => x.includes("表 1")));
+  assert.match(r.xml("xl/worksheets/sheet3.xml"), /location="[^"]*2\.用語/);
+  assert.deepEqual(r.warnings, []);
+});
+
+test("テーマにない名前や、表にない列、空のセクション、知らない差し込みは、行を示して知らせる", async () => {
+  const at = async (body: string, theme: unknown = {}) => (await run(doc(body, "# 章\n\nx"), { theme })).warnings;
+  const of = (w: string[], re: RegExp) => { assert.equal(w.length, 1, w.join("\n")); assert.match(w[0]!, re); };
+  of(await at(section("用語集", "# 用語\n\nx")), /^5 行目: テーマの sections に「用語集」がない/);
+  of(await at(section("g", "| a |\n| --- |\n| 1 |"), { sections: { g: { columns: [{ label: "a" }, { label: "ない列" }] } } }), /^5 行目: .*ない列$/);
+  of(await at(section("g", "<!-- まだ -->"), { sections: { g: {} } }), /^5 行目: .*中身がない/);
+  of(await at(section("g", "x\n\n{{ index }}"), { sections: { g: {} } }), /^9 行目: \{\{ index \}\} という差し込みはありません/);
+  assert.deepEqual(await at("{{ toc }}"), [], "セクションの外では、ただの文字");
+});
+
+test("書き間違いは、直す行を示して止まる", async () => {
+  const fails = (body: string, re: RegExp) => assert.rejects(run(doc(body)), re);
+  await fails(`<section class="a">\n# 見出し\n\n</section>`, /^Error: 6 行目: .*空の行を入れてください/);
+  await fails(`<section class="a">\n\nx\n\n</section>\n続き`, /10 行目: .*空の行を入れてください/);
+  await fails(`<section class="a">\n\nx`, /5 行目: <section class="a"> が閉じられていません/);
+  await fails(`<section class="a">\n\n- x\n\n  </section>`, /9 行目の <\/section> は、字下げをせずに/);
+  await fails(`<section class="a">\n\n<section class="b">\n\nx\n\n</section>\n\n</section>`, /7 行目: セクションの中に、別のセクションは書けません。5 行目/);
+  await fails(section("a b", "x"), /5 行目: .*名前は1つです: a、b/);
+});
+
+test("class のない section や、コメントとコードの中のタグは、今までどおり何もしない", async () => {
+  const same = async (body: string) => { const r = await run(doc("# 章", body, "最後の文")); assert.deepEqual(r.names, ["表紙", "目次", "1.章"]); return r.warnings.length; };
+  assert.equal(await same("<section>\n\nx\n\n</section>"), 2);
+  assert.equal(await same(`<!-- <section class="a"> -->`), 0);
+  assert.equal(await same("```html\n<section class=\"a\">\n```"), 0);
+  assert.equal(await same("`<section class=\"a\">` と書く"), 0);
+});
+
+test("お客様の様式の中にも、セクションを流し込む", async () => {
+  const r = await run(doc(REVISIONS, section("glossary", "# 用語\n\nx"), "# 章\n\nx"), { theme: { excelTemplate: "customer.xlsx", sections: { glossary: { numbering: false } } } });
+  assert.ok(r.names.includes("用語") && r.names.includes("改訂履歴"), r.names.join());
+});
+
+test("sections の書き間違いは、場所を示して止まる", async () => {
+  await assert.rejects(run("# 章\n\nx", { theme: { sections: { a: { colums: [] } } } }), /sections\.a/);
+});

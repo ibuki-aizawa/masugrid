@@ -109,7 +109,8 @@ test("改訂履歴の列は、数、順、見出し、幅、寄せ方をテー�
   assert.equal(area("変更\n箇所").rows, 2, "見出しの改行の分だけ、行を使う");
   assert.ok(area("変更内容").cols > area("区分").cols);
   assert.deepEqual([find(s, "1").style.h, find(s, "山田").style.h], ["center", "right"]);
-  assert.deepEqual(r.warnings, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0]!, /revisions は非推奨/);
 });
 test("改訂履歴に空の行を足す。用紙の下端は越えない", async () => {
   const look = async (rows: number) => {
@@ -126,8 +127,9 @@ test("改訂履歴に空の行を足す。用紙の下端は越えない", async
 test("原稿にない項目の列は注意を出し、幅に入らない列は理由を出して止まる", async () => {
   const one = ["{ version: 1.0, description: 初版 }"];
   const r = await revised({ revisions: { columns: COLUMNS } }, one);
-  assert.equal(r.warnings.length, 3);
-  assert.match(r.warnings[0]!, /「区分」.*kind/);
+  const lacks = r.warnings.filter((w) => !/非推奨/.test(w));
+  assert.equal(lacks.length, 3);
+  assert.match(lacks[0]!, /「区分」.*kind/);
   await assert.rejects(revised({ revisions: { columns: [{ label: "a", field: "a", width: 38 }, { label: "b", field: "b" }] } }, one), /38 マスの幅に入りません/);
   await assert.rejects(revised({ revisions: { columns: [{ label: "a" }] } }, one), /revisions\.columns\.0\.field/);
 });

@@ -8,16 +8,16 @@ date: 2026-12-30
 project_code: PJ-0042
 document_id: SMP-BD-001
 approval: [承認, 審査, 作成]
-revisions:
-  - version: "1.0"
-    date: 2026-12-01
-    author: 山田
-    description: 初版作成
-  - version: "1.1"
-    date: 2026-12-30
-    author: 佐藤
-    description: 延滞通知の仕様を追加。貸出状態に「延滞」を追加し、状態遷移図と画面一覧を見直した
 ---
+
+<section class="revisions">
+
+| 版 | 日付 | 担当 | 改訂内容 |
+| --- | --- | --- | --- |
+| 1.0 | 2026-12-01 | 山田 | 初版作成 |
+| 1.1 | 2026-12-30 | 佐藤 | 延滞通知の仕様を追加。貸出状態に「延滞」を追加し、状態遷移図と画面一覧を見直した |
+
+</section>
 
 # はじめに
 

@@ -58,8 +58,6 @@ version: 1.1
 date: 2026-12-30
 document_id: SMP-BD-001
 approval: [承認, 審査, 作成]
-revisions:
-  - { version: 1.0, date: 2026-12-01, author: 山田, description: 初版作成 }
 theme: mono
 ---
 ```
@@ -97,6 +95,44 @@ theme: mono
 - **ページの境目:** 縦に結合した行は、半ページまでなら同じページにまとめます。それより長いときはページの境目で分け、次のページにも同じ文字を入れます。
 - **寄せ方:** 横に結合したセルは、列の寄せ方がそろっていればそれに従い、違えば左に寄せます。
 - **記号をそのまま出すとき:** `\<<`、`\^^` と書きます。結合した範囲が長方形にならないときは、行番号を示して止まります。
+
+### 改訂履歴や用語集などのページ
+
+`<section class="名前">` と `</section>` で囲んだところは、独立したシートになります(0.2.0 より後の版)。改訂履歴は `revisions` という名前で、中に表を書きます。
+
+```markdown
+<section class="revisions">
+
+| 版 | 日付 | 担当 | 改訂内容 |
+| --- | --- | --- | --- |
+| 1.0 | 2026-12-01 | 山田 | 初版作成 |
+
+</section>
+
+<section class="glossary">
+
+# 用語集
+
+| 用語 | 意味 |
+| --- | --- |
+| 備品 | 貸出の対象となる物品 |
+
+</section>
+```
+
+- **名前:** `glossary` のような名前は自由に決められ、日本語も使えます。見た目は[テーマ](#テーマ)の `sections` で名前ごとに決めます。同じ名前を何度も使えば、同じ形のページがそろいます。
+- **順番:** 表紙のあとに、書いた順で並びます。
+- **目次:** 書かなくても、目次に載る最初のページの前に付きます。位置を変えるときは、そこに次のように書きます。
+
+  ```markdown
+  <section class="toc">
+  {{ toc }}
+  </section>
+  ```
+
+- **空行:** タグの次には空行を入れてください。空行がないと、中の見出しや表を Markdown として読めないので、行番号を示して止まります。`{{ toc }}` だけのときは要りません。
+
+front matter に `revisions` を並べる今までの書き方も、まだ使えます。非推奨のため注意が出て、次のメジャーバージョンで使えなくなります。
 
 細かい決まりは、次の AI 用の案内にまとめています。自分で書くときにも使えます。
 
@@ -158,33 +194,33 @@ alerts:
   caution: { color: B3261E, fill: FDF0EF, barColor: D0362C } # 注意
 ```
 
-改訂履歴の列は `revisions.columns` で変えます(0.2.0 より後の版)。お客様の様式に「区分」や「変更箇所」の列があるときに使います。書かなければ、版、日付、担当、改訂内容の4列です。
+原稿の `<section class="名前">` ごとの見た目は、`sections` に同じ名前で書きます(0.2.0 より後の版)。
 
 ```yaml
-labels:
-  revisions: 変更履歴
-revisions:
-  rows: 20 # 20行になるまで空の行を足す。用紙の下端は越えない
-  columns:
-    - { label: No., field: no, width: 2, align: center }
-    - { label: 版数, field: version, width: 3, align: center }
-    - { label: 変更日, field: date, align: center }
-    - { label: 区分, field: kind, align: center }
-    - { label: 変更箇所, field: place }
-    - { label: 変更内容, field: description }
-    - { label: 担当者, field: author }
+sections:
+  revisions:
+    title: 変更履歴
+    rows: 20             # 20行になるまで空の行を足す。用紙の下端は越えない
+    columns:
+      - { label: 版, width: 3, align: center }
+      - { label: 改訂内容 } # 幅を省くと、残りを中身に合わせて分ける
+  glossary:
+    numbering: false     # 見出し番号を付けない
+    toc: false           # 目次に載せない
+    table: { headFill: FFF2CC } # このセクションの表だけ色を変える
 ```
 
-- **`field`:** 原稿の `revisions` に書く項目の名前です。`kind` や `place` のような独自の名前も使えます。`no` は、原稿に書かなければ上からの番号になります。
-- **`width`:** 列の幅をマスの数で決めます。省略すると、残りの幅を中身に合わせて分けます。
-- **`align`:** `left`（標準）、`center`、`right` から選びます。
+| 項目 | 内容 |
+| --- | --- |
+| `title` | ページの上に置く題。セクションの先頭に見出しを書くと、その文字が題になる |
+| `numbering` | 見出し番号を付けるか。省くと文書と同じ |
+| `toc` | 中の見出しを目次に載せるか。省くと載せる |
+| `depth` | `{{ toc }}` の目次に、何段目の見出しまで載せるか |
+| `columns` | 表の列の `width`（マスの数）と `align`。`label` が見出しと同じ列に使う |
+| `rows` | 最後の表に、この行数になるまで空の行を足す |
+| `table` | `table` と同じ項目を、このセクションの中だけ変える |
 
-この例のテーマを使う原稿では、次のように書きます。
-
-```yaml
-revisions:
-  - { version: 1.0, date: 2026-12-01, kind: 新規, place: 全体, author: 山田, description: 初版作成 }
-```
+`revisions` と `toc` は、書かなくても、題と番号なしの見た目が付きます。テーマにない名前のセクションは、本文と同じ見た目のページになり、注意が出ます。
 
 [テーマのギャラリー](https://ibuki-aizawa.github.io/masugrid-themes/)から、できあがったテーマの YAML をダウンロードして使うこともできます。変換のページでは、ギャラリーのテーマをそのまま選べます。
 

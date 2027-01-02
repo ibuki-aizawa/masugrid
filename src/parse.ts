@@ -7,6 +7,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { parse as parseYaml } from "yaml";
 import { SpecError } from "./error.ts";
+import { splitSections, type Part } from "./section.ts";
 import { coerce } from "./theme.ts";
 
 /** 改訂履歴の1行。項目の名前は、テーマの revisions.columns の field と対応する */
@@ -20,6 +21,8 @@ export interface Doc {
   fields: Record<string, string>;
   theme: unknown;
   body: RootContent[];
+  /** 本文を、セクションとそれ以外に、書いた順で分けたもの。つなげると body になる */
+  parts: Part[];
   source: string;
 }
 
@@ -41,19 +44,25 @@ export function parseSpec(source: string): Doc {
     if (isMap(parsed)) meta = parsed;
   }
 
-  // 「# 文書名」が1つだけで、その下に「## 章」が続く書き方では、# を文書名とみなす
+  let parts = splitSections(body);
+  const isHeading = (n: RootContent): n is Heading => n.type === "heading";
+  const outside = () => parts.filter((p) => !p.name).flatMap((p) => p.nodes);
+  const all = () => parts.flatMap((p) => p.nodes);
+
+  // 「# 文書名」が1つだけで、その下に「## 章」が続く書き方では、# を文書名とみなす。
+  // セクションの中の # は、文書名ではなく章
   let title = str(meta.title);
-  const tops = body.filter((n): n is Heading => n.type === "heading" && n.depth === 1);
+  const tops = (title ? outside() : all()).filter((n) => isHeading(n) && n.depth === 1) as Heading[];
   const only = tops.length === 1 ? tops[0]! : undefined;
-  if (only && body.some((n) => n.type === "heading" && n.depth === 2) &&
-      (title ? toString(only) === title : body.indexOf(only) === 0)) {
+  if (only && all().some((n) => n.type === "heading" && n.depth === 2) &&
+      (title ? toString(only) === title : outside().indexOf(only) === 0)) {
     title = toString(only);
-    body = body.filter((n) => n !== only);
+    parts = parts.map((p) => ({ ...p, nodes: p.nodes.filter((n) => n !== only) })).filter((p) => p.name || p.nodes.length);
   }
-  // いちばん浅い見出しを章にそろえる
-  const depths = body.flatMap((n) => (n.type === "heading" ? [n.depth] : []));
-  const shift = depths.length ? Math.min(...depths) - 1 : 0;
-  if (shift) body = body.map((n) => (n.type === "heading" ? { ...n, depth: (n.depth - shift) as Heading["depth"] } : n));
+  // いちばん浅い見出しを章にそろえる。「## 章」の原稿なら、セクションの中は # でも ## でも章になる
+  const headings = outside().some(isHeading) ? outside().filter(isHeading) : all().filter(isHeading);
+  const shift = headings.length ? Math.min(...headings.map((n) => n.depth)) - 1 : 0;
+  if (shift) parts = parts.map((p) => ({ ...p, nodes: p.nodes.map((n) => (isHeading(n) ? { ...n, depth: Math.max(1, n.depth - shift) as Heading["depth"] } : n)) }));
 
   const list = (v: unknown) => (Array.isArray(v) ? v : []);
   return {
@@ -63,6 +72,6 @@ export function parseSpec(source: string): Doc {
     approval: meta.approval === undefined ? undefined : list(meta.approval).map(str).filter(Boolean),
     fields: { ...Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === "string")), title },
     theme: isMap(meta.theme) ? coerce(meta.theme) : meta.theme,
-    body, source,
+    body: all(), parts, source,
   };
 }

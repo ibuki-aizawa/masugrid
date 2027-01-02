@@ -32,6 +32,29 @@ const revisionColumn = z.strictObject({
   align: z.enum(["left", "center", "right"]).default("left"),
 });
 
+const table = z.strictObject({
+  headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color,
+  sides: z.boolean().describe("縦の線を引く。false なら横の線だけにする"),
+  stripe: color.nullable().describe("1行おきの塗り。なしは null"),
+  headRows: z.number().int().min(1).max(3).describe("見出しの行に使う最小の行数"),
+  headAlign: z.enum(["center", "column"]).describe("見出しの寄せ方。column は、その列の中身にそろえる"),
+  indent: z.number().int().min(0).max(2).describe("左寄せのマスの字下げ"),
+});
+
+const section = z.strictObject({
+  title: z.string().min(1).nullable().describe("ページの上に置く題。セクションの先頭に見出しを書くと、その文字になる。なしは null"),
+  numbering: z.boolean().describe("見出し番号。省くと文書と同じ"),
+  toc: z.boolean().describe("中の見出しを目次に載せる"),
+  depth: z.number().int().min(1).max(6).describe("{{ toc }} で作る目次に載せる、見出しの深さ。省くと sheets.tocDepth"),
+  columns: z.array(z.strictObject({
+    label: z.string().min(1).describe("表の見出し。同じ文字の列に使う"),
+    width: revisionColumn.shape.width,
+    align: z.enum(["left", "center", "right"]).optional().describe("省くと、原稿の表の指定に従う"),
+  })).min(1).describe("表の列ごとの幅と寄せ方"),
+  rows: z.number().int().min(0).max(200).describe("最後の表の行がこの数になるまで、下に空の行を足す。用紙の下端を越えては足さない"),
+  table: table.partial().describe("このセクションの表だけ変える、table の項目"),
+}).partial();
+
 export const themeSchema = z.strictObject({
   name: z.string(),
   page: z.strictObject({
@@ -56,14 +79,7 @@ export const themeSchema = z.strictObject({
     columns: z.array(revisionColumn).min(1).nullable().describe("改訂履歴の列。null なら、版、日付、担当、改訂内容の4列で、見出しは labels.revisionColumns"),
     rows: z.number().int().min(0).max(200).describe("行がこの数になるまで、下に空の行を足す。用紙の下端を越えては足さない"),
   }),
-  table: z.strictObject({
-    headFill: color.nullable(), headColor: color, headBold: z.boolean(), line, lineColor: color,
-    sides: z.boolean().describe("縦の線を引く。false なら横の線だけにする"),
-    stripe: color.nullable().describe("1行おきの塗り。なしは null"),
-    headRows: z.number().int().min(1).max(3).describe("見出しの行に使う最小の行数"),
-    headAlign: z.enum(["center", "column"]).describe("見出しの寄せ方。column は、その列の中身にそろえる"),
-    indent: z.number().int().min(0).max(2).describe("左寄せのマスの字下げ"),
-  }),
+  table,
   code: z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color }),
   quote: z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color }),
   alerts: z.strictObject({ note: alert, tip: alert, important: alert, warning: alert, caution: alert }).describe("[!NOTE] などのアラートの、種類ごとの色"),
@@ -87,6 +103,7 @@ export const themeSchema = z.strictObject({
   }),
   header: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }).describe("{{title}} などの差し込みと、ページ番号の {{page}} を使える"),
   footer: z.strictObject({ left: z.string(), center: z.string(), right: z.string() }),
+  sections: z.record(z.string(), section).describe("原稿の <section class=\"名前\"> ごとの見た目。キーは class に書いた名前"),
   excelTemplate: z.string().nullable().describe("表紙とページ枠の雛形にする xlsx。このテーマのファイルから見た相対パス"),
 });
 const checkedSchema = themeSchema.refine((t) => t.text.size * 1.35 <= t.page.cell * 0.75, {
@@ -133,6 +150,7 @@ const standard: Theme = {
   },
   header: { left: "{{title}} {{subtitle}}", center: "", right: "{{document_id}}" },
   footer: { left: "", center: "{{page}}", right: "" },
+  sections: {},
   excelTemplate: null,
 };
 
