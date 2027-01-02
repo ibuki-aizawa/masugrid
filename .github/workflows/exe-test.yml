@@ -1,0 +1,98 @@
+# Node.js なしで動く実行ファイルを Windows で作り、変換できるか確かめる試し。何も公開しない。
+name: 実行ファイルの試し
+on:
+  workflow_dispatch:
+  push:
+    branches: [exe-binary]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: AOT
+          - kind: AOT なし
+            no_aot: "1"
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      OUT: ${{ github.workspace }}\out
+      EXE: ${{ github.workspace }}\exe\dist\masugrid.exe
+      EDGE: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+      CHROME: C:\Program Files\Google\Chrome\Application\chrome.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --prefix "$env:RUNNER_TEMP\bun" bun@1.5.0
+      - name: 実行ファイルを作る
+        env:
+          NO_AOT: ${{ matrix.no_aot }}
+        run: |
+          New-Item -ItemType Directory -Force $env:OUT | Out-Null
+          $time = Measure-Command { & "$env:RUNNER_TEMP\bun\node_modules\.bin\bun.cmd" exe/build.mjs | Out-Host }
+          if ($LASTEXITCODE) { exit 1 }
+          "ビルド $($time.TotalSeconds) 秒"
+          (Get-Item $env:EXE).Length
+          (Get-Item $env:EXE).VersionInfo | Format-List FileVersion, ProductName, CompanyName, FileDescription
+          (Get-Item $env:EDGE, $env:CHROME).VersionInfo | Format-List FileName, FileVersion
+          (Get-ComputerInfo -Property OsName, OsVersion) | Format-List
+      - name: Node.js のない状態で、Edge を自動で見つけて変換する
+        if: ${{ !cancelled() }}
+        run: |
+          $env:Path = "C:\Windows\System32;C:\Windows"
+          if (Get-Command node -ErrorAction SilentlyContinue) { throw "node が見えている" }
+          & $env:EXE --version; if ($LASTEXITCODE) { exit 1 }
+          & $env:EXE --help; if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force "$env:OUT\設計 書" | Out-Null
+          Copy-Item -Recurse examples\* "$env:OUT\設計 書"
+          Set-Location "$env:OUT\設計 書"
+          Rename-Item spec.md "仕様書.md"
+          Set-Content 図なし.md "# 章`n`n本文" -Encoding utf8NoBOM
+          "図なし: $((Measure-Command { & $env:EXE 図なし.md | Out-Host }).TotalSeconds) 秒"; if ($LASTEXITCODE) { exit 1 }
+          "図あり: $((Measure-Command { & $env:EXE 仕様書.md -o $env:OUT\exe-edge.xlsx | Out-Host }).TotalSeconds) 秒"; if ($LASTEXITCODE) { exit 1 }
+          & $env:EXE 仕様書.md -o $env:OUT\exe-chrome.xlsx --browser $env:CHROME; if ($LASTEXITCODE) { exit 1 }
+          "一時フォルダーの残り: $(@(Get-ChildItem $env:TEMP -Filter masugrid-*).Count) 個"
+      - name: npm 版と比べる
+        if: ${{ !cancelled() }}
+        run: |
+          $md = "$env:OUT\設計 書\仕様書.md"
+          "npm 版: $((Measure-Command { node src/cli.ts $md -o $env:OUT\npm.xlsx | Out-Host }).TotalSeconds) 秒"
+          node src/cli.ts $md -o $env:OUT\npm-edge.xlsx --browser $env:EDGE
+          node src/cli.ts $md -o $env:OUT\npm-chrome.xlsx --browser $env:CHROME
+          "--- 実行ファイル(Edge) と npm 版(いつもの Chrome)"; node exe/compare.ts $env:OUT\exe-edge.xlsx $env:OUT\npm.xlsx
+          "--- 実行ファイル(Edge) と npm 版(Edge)"; node exe/compare.ts $env:OUT\exe-edge.xlsx $env:OUT\npm-edge.xlsx; $edge = $LASTEXITCODE
+          "--- 実行ファイル(Chrome) と npm 版(Chrome)"; node exe/compare.ts $env:OUT\exe-chrome.xlsx $env:OUT\npm-chrome.xlsx; $chrome = $LASTEXITCODE
+          exit ($edge + $chrome)
+      - name: うまくいかないときの表示を見る
+        if: ${{ !cancelled() }}
+        run: |
+          $md = "$env:OUT\設計 書\仕様書.md"
+          foreach ($name in "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") { [Environment]::SetEnvironmentVariable($name, "C:\nai") }
+          "--- ブラウザーがない"; & $env:EXE $md -o $env:OUT\ng.xlsx; if ($LASTEXITCODE -ne 1) { throw "終了コード $LASTEXITCODE" }
+          "--- --browser の場所が違う"; & $env:EXE $md -o $env:OUT\ng.xlsx --browser C:\nai.exe; if ($LASTEXITCODE -ne 1) { throw "終了コード $LASTEXITCODE" }
+          if (Test-Path $env:OUT\ng.xlsx) { throw "途中のファイルが残った" }
+          "--- ブラウザーがなくても、図のない原稿は変換できる"; & $env:EXE "$env:OUT\設計 書\図なし.md" -o $env:OUT\none.xlsx; exit $LASTEXITCODE
+      - name: Microsoft Defender で調べる(参考)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          Get-MpComputerStatus | Format-List AMServiceEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $env:EXE -DisableRemediation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: xlsx${{ matrix.no_aot }}
+          path: out/*.xlsx
+          retention-days: 7
