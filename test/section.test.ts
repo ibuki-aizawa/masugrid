@@ -154,3 +154,43 @@ test("お客様の様式の中にも、セクションを流し込む", async ()
 test("sections の書き間違いは、場所を示して止まる", async () => {
   await assert.rejects(run("# 章\n\nx", { theme: { sections: { a: { colums: [] } } } }), /sections\.a/);
 });
+
+test("セクションごとに、文字、見出し、表、箇条書き、コード、引用の見た目を変えられる。書かなかった項目と、ほかのページは変わらない", async () => {
+  const body = "文\n\n- 項目\n\n`code`\n\n## 小見出し\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n```\nコード\n```\n\n> 引用";
+  const sections = { screen: {
+    text: { color: "112233", font: "Meiryo" }, headings: { h1: { fill: "FFF2CC", size: 18 }, h2: { color: "AA0000" } },
+    table: { headFill: "CCFFCC" }, list: { bullets: ["◆"] }, code: { fill: "EEEEFF" }, quote: { fill: "FFEEEE" },
+  } };
+  const md = doc(`# 前\n\n${body}`, section("screen", `# 画面\n\n${body}`), `# 後\n\n${body}`);
+  const r = await run(md, { theme: { sections } }), plain = await run(md, { theme: { sections: { screen: {} } } });
+  assert.deepEqual(r.warnings, []);
+  const s = r.sheet("2.画面"), style = (t: string) => find(s, t).style;
+  assert.deepEqual([style("文").font?.name, style("文").font?.color], ["Meiryo", "112233"]);
+  assert.deepEqual([style("2. 画面").fill, style("2. 画面").font?.size, style("2. 画面").font?.color], ["FFF2CC", 18, "1F4E79"]);
+  assert.equal(style("2.1 小見出し").font?.color, "AA0000");
+  assert.equal(style("甲").fill, "CCFFCC");
+  assert.ok(text(s).some((t) => t.startsWith("◆")));
+  assert.equal(style("コード").fill, "EEEEFF");
+  assert.equal(style("引用").fill, "FFEEEE");
+  for (const n of ["表紙", "1.前", "3.後"]) assert.deepEqual([...r.sheet(n).cells], [...plain.sheet(n).cells], n);
+});
+
+test("自動の目次にも、セクションの見た目が効く", async () => {
+  const r = await run("# 章\n\nx\n", { theme: { sections: { toc: { text: { color: "334455" }, titles: { color: "AA0000", align: "left" } } } } });
+  const s = r.sheet("目次"), color = (t: string) => find(s, t).style.font?.color;
+  assert.deepEqual([color("目次"), color("1. 章")], ["AA0000", "334455"]);
+});
+
+test("これから使うために空けてある名前は、本文と同じ見た目にして知らせる。ほかの名前は知らせない", async () => {
+  for (const name of ["cover", "default", "figures", "tables"]) {
+    const r = await run(doc("# 章\n\nx", section(name, "# 別\n\ny")), { theme: { sections: { [name]: {} } } });
+    assert.deepEqual(r.names, ["表紙", "目次", "1.章", "2.別"]);
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0]!, new RegExp(`行目: 「${name}」は、これから働きを付けるために空けてある名前です`));
+  }
+  assert.deepEqual((await run(doc("# 章\n\nx", section("constructor", "# 別\n\ny")), { theme: { sections: { constructor: {} } } })).warnings, []);
+});
+
+test("セクションの文字も、方眼1マスに入る大きさに限る", async () => {
+  await assert.rejects(run(doc("# 章\n\nx"), { theme: { sections: { a: { text: { size: 12 } } } } }), /sections\.a\.text\.size: 文字が方眼1マスの高さに入りません/);
+});

@@ -41,6 +41,16 @@ const table = z.strictObject({
   indent: z.number().int().min(0).max(2).describe("左寄せのマスの字下げ"),
 });
 
+const text = z.strictObject({ font: z.string().min(1), size: z.number().min(8).max(14), color });
+const headings = z.strictObject({ h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading });
+const titles = z.strictObject({
+  size: z.number().min(6).max(40).nullable(), color: color.nullable(), align: z.enum(["left", "center"]), line: line.nullable(), lineColor: color,
+});
+const code = z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color });
+const quote = z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color });
+const list = z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") });
+const part = heading.partial();
+
 const section = z.strictObject({
   title: z.string().min(1).nullable().describe("ページの上に置く題。セクションの先頭に見出しを書くと、その文字になる。なしは null"),
   numbering: z.boolean().describe("見出し番号。省くと文書と同じ"),
@@ -52,8 +62,15 @@ const section = z.strictObject({
     align: z.enum(["left", "center", "right"]).optional().describe("省くと、原稿の表の指定に従う"),
   })).min(1).describe("表の列ごとの幅と寄せ方"),
   rows: z.number().int().min(0).max(200).describe("最後の表の行がこの数になるまで、下に空の行を足す。用紙の下端を越えては足さない"),
-  table: table.partial().describe("このセクションの表だけ変える、table の項目"),
+  text: text.partial().describe("このセクションだけ変える、text の項目。書かなかった項目は、文書全体と同じになる。下の6つも同じ"),
+  headings: z.strictObject({ h1: part, h2: part, h3: part, h4: part, h5: part, h6: part }).partial(),
+  titles: titles.partial(), table: table.partial(), list: list.partial(), code: code.partial(), quote: quote.partial(),
 }).partial();
+/** セクションごとに変えられる、テーマの項目 */
+export const SECTION_PARTS = ["text", "headings", "titles", "table", "list", "code", "quote"] as const;
+
+/** <section> の class のうち、決まった働きがある名前と、これから働きを付けるために空けてある名前 */
+export const RESERVED: ReadonlyMap<string, "used" | "held"> = new Map([["toc", "used"], ["revisions", "used"], ["cover", "held"], ["default", "held"], ["figures", "held"], ["tables", "held"]]);
 
 export const themeSchema = z.strictObject({
   name: z.string(),
@@ -70,21 +87,19 @@ export const themeSchema = z.strictObject({
     splitByChapter: z.boolean().describe("章ごとにシートを分ける"),
   }),
   numbering: z.union([z.boolean(), z.literal("auto")]).describe("見出し番号。auto は、原稿に番号が書かれていなければ付ける"),
-  text: z.strictObject({ font: z.string().min(1), size: z.number().min(8).max(14), color }),
-  headings: z.strictObject({ h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading }),
-  titles: z.strictObject({
-    size: z.number().min(6).max(40).nullable(), color: color.nullable(), align: z.enum(["left", "center"]), line: line.nullable(), lineColor: color,
-  }).describe("改訂履歴と目次の題。大きさと色の null は h1 と同じ"),
+  text,
+  headings,
+  titles: titles.describe("改訂履歴と目次の題。大きさと色の null は h1 と同じ"),
   revisions: z.strictObject({
     columns: z.array(revisionColumn).min(1).nullable().describe("改訂履歴の列。null なら、版、日付、担当、改訂内容の4列で、見出しは labels.revisionColumns"),
     rows: z.number().int().min(0).max(200).describe("行がこの数になるまで、下に空の行を足す。用紙の下端を越えては足さない"),
   }),
   table,
-  code: z.strictObject({ fill: color.nullable(), line: line.nullable(), lineColor: color, inlineColor: color }),
-  quote: z.strictObject({ fill: color.nullable(), bar: line.nullable(), barColor: color }),
+  code,
+  quote,
   alerts: z.strictObject({ note: alert, tip: alert, important: alert, warning: alert, caution: alert }).describe("[!NOTE] などのアラートの、種類ごとの色"),
   link: z.strictObject({ color, showUrl: z.boolean().describe("リンクの後ろに URL を書く") }),
-  list: z.strictObject({ bullets: z.array(z.string().min(1)).min(1).describe("箇条書きの印。深さの順") }),
+  list,
   cover: z.strictObject({
     layout: z.enum(["center", "band", "side", "plain", "formal"]).describe("組み方。中央、色の帯に題、左端に色の柱、左寄せの余白、外枠と押印欄"),
     titleSize: z.number().min(10).max(60), subtitleSize: z.number().min(10).max(60), titleColor: color, subtitleColor: color,
@@ -106,8 +121,12 @@ export const themeSchema = z.strictObject({
   sections: z.record(z.string(), section).describe("原稿の <section class=\"名前\"> ごとの見た目。キーは class に書いた名前"),
   excelTemplate: z.string().nullable().describe("表紙とページ枠の雛形にする xlsx。このテーマのファイルから見た相対パス"),
 });
-const checkedSchema = themeSchema.refine((t) => t.text.size * 1.35 <= t.page.cell * 0.75, {
-  path: ["text", "size"], message: "文字が方眼1マスの高さに入りません。小さくするか、page.cell を大きくしてください",
+const checkedSchema = themeSchema.superRefine((t, c) => {
+  const check = (size: number | undefined, path: string[]) => {
+    if ((size ?? 0) * 1.35 > t.page.cell * 0.75) c.addIssue({ code: "custom", path, message: "文字が方眼1マスの高さに入りません。小さくするか、page.cell を大きくしてください" });
+  };
+  check(t.text.size, ["text", "size"]);
+  for (const [name, s] of Object.entries(t.sections)) check(s.text?.size, ["sections", name, "text", "size"]);
 });
 export type Theme = z.infer<typeof themeSchema>;
 

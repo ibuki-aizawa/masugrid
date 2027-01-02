@@ -18,6 +18,8 @@ export class Grid {
   readonly pageRows: number;
   /** 途中で改ページしても、ページの下端まで行を使う。ページ枠の高さをそろえるため */
   fullPages = false;
+  /** このシートだけ変える、標準の文字 */
+  font: Style["font"];
 
   constructor(name: string, layout: Layout, pageRows: number) {
     this.name = name;
@@ -74,7 +76,8 @@ export class Grid {
 
   /** 範囲を結合して値を入れる。書式は結合した全部のマスに付ける(罫線が欠けないように) */
   put(r: Rect, value: string | Run[] | undefined, style: Style): void {
-    const { border, ...inner } = style;
+    const { border, ...rest } = style;
+    const inner = this.font ? { ...rest, font: { ...this.font, ...rest.font } } : rest;
     for (let y = 0; y < r.rows; y++) for (let x = 0; x < r.cols; x++) {
       const edges = border && edgesAt(border, r, y, x);
       this.cells.set(`${r.row + y},${r.col + x}`, { style: edges ? { ...inner, border: edges } : inner });

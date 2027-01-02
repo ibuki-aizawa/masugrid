@@ -11,7 +11,7 @@ import { insertOf, type Part } from "./section.ts";
 import { readTemplate, type Template, type TemplateSheet } from "./template.ts";
 import { readTable, type Area } from "./table.ts";
 import { hardWrap, isFixedPitch, longestUnit, textWidth, wrap } from "./text.ts";
-import { resolveTheme, type LoadFile, type Theme } from "./theme.ts";
+import { merge, RESERVED, resolveTheme, SECTION_PARTS, type LoadFile, type Theme } from "./theme.ts";
 import { ref, writeXlsx, type Border, type Layout, type Line, type Run, type Style } from "./xlsx.ts";
 
 export interface DiagramSource { code: string; line: number }
@@ -62,7 +62,8 @@ const plain = (runs: Run[]) => runs.map((r) => r.text).join("");
 
 class Renderer {
   readonly doc: Doc;
-  readonly theme: Theme;
+  /** いま描いている所のテーマ。セクションを描く間だけ、そのセクションの見た目を重ねたものになる */
+  theme: Theme;
   readonly warn: (m: string) => void;
   readonly layout: Layout;
   readonly pageRows: number;
@@ -71,7 +72,7 @@ class Renderer {
   readonly width: number;
   readonly coverSheet?: TemplateSheet;
   readonly bodySheet?: TemplateSheet;
-  readonly fixed: boolean;
+  fixed: boolean;
   readonly toc: TocEntry[] = [];
   readonly headings = new Map<RootContent, TocEntry>();
   readonly grids: Grid[] = [];
@@ -86,7 +87,6 @@ class Renderer {
   readonly references: (Rect & { grid: Grid; to: Numbered })[] = [];
   #warned = new Set<string>();
   /** いま描いている表の見た目。セクションの中だけ変わることがある */
-  #table: Theme["table"];
   /** いま描いているセクション */
   #part?: Part;
   /** 章ごとのシートの、いちばん新しい名前 */
@@ -102,13 +102,14 @@ class Renderer {
   #numbered: boolean;
   #slugger = new GithubSlugger();
   #names = new Set<string>();
+  /** セクションだけで変えた、標準の文字 */
+  #font: Style["font"];
   #listDepth = 0;
   #missing = new Set<string>();
 
   constructor(doc: Doc, theme: Theme, template: Template | undefined, pictures: Map<RootContent, Picture | string>, warn: (m: string) => void) {
     this.doc = doc;
     this.theme = theme;
-    this.#table = theme.table;
     this.warn = warn;
     this.pictures = pictures;
     this.fixed = isFixedPitch(theme.text.font);
@@ -133,7 +134,8 @@ class Renderer {
         if (new Set(s.colPx).size > 1) throw new SpecError(`雛形のシート「${s.name}」は、列の幅がそろっていません。{{body}} のあるシートは、すべての列を同じ幅にしてください`);
         if (this.width < 20) throw new SpecError(`雛形のシート「${s.name}」は、本文の幅が ${this.width} マスしかありません。{{body}} のセルを、本文を置きたい幅まで横に結合してください`);
         if ([...s.cells].some(([k, c]) => Number(k.split(",")[0]) > row && cellText(c.value))) warn(`雛形のシート「${s.name}」の {{body}} より下に書かれた文字は写しません`);
-        if (theme.text.size * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${theme.text.size}pt の文字が入りません`);
+        const largest = Math.max(theme.text.size, ...doc.parts.map((p) => (p.name && theme.sections[p.name]?.text?.size) || 0));
+        if (largest * 1.35 > s.rowPx[row]! * 0.75) throw new SpecError(`雛形のシート「${s.name}」の {{body}} の行が低く、${largest}pt の文字が入りません`);
         if (!PAPER[s.paper]) warn(`雛形のシート「${s.name}」の用紙の大きさには対応していないため、A4 にします`);
         layout = {
           columns: s.colPx.length, cellW: s.colPx[0]!, cellH: s.rowPx[row]!, rowPx: s.rowPx.slice(0, row), titleRows: row,
@@ -190,6 +192,16 @@ class Renderer {
     if (name === "toc") return { title: labels.toc, numbering: false, toc: false, ...own };
     if (name === "revisions") return { title: labels.revisions, numbering: false, toc: false, columns: revisions.columns ?? undefined, rows: revisions.rows, ...own };
     return own;
+  }
+
+  /** セクションの見た目を、文書全体のテーマに重ねて描く。書かれていない項目は、文書全体と同じになる */
+  dressed<T>(name: string, draw: () => T): T {
+    const { theme, fixed } = this, look = this.look(name);
+    const over = Object.fromEntries(SECTION_PARTS.filter((k) => look[k]).map((k) => [k, look[k]]));
+    this.theme = merge(theme, over) as Theme;
+    this.fixed = isFixedPitch(this.theme.text.font);
+    this.#font = look.text && { name: this.theme.text.font, size: this.theme.text.size, color: this.theme.text.color };
+    try { return draw(); } finally { Object.assign(this, { theme, fixed }); this.#font = undefined; }
   }
 
   /** 題名のある図と表に、原稿の順で番号を付ける。参照は図や表より前にも書けるので、描く前に決めておく */
@@ -270,7 +282,7 @@ class Renderer {
     const lines = wrap(text, this.chars(cols, size), this.fixed).length;
     return Math.ceil(lines * Math.max(1, (size * 1.35) / (this.layout.cellH * 0.75)));
   }
-  box(line: Line | null = this.#table.line, color = this.#table.lineColor): Border | undefined {
+  box(line: Line | null = this.theme.table.line, color = this.theme.table.lineColor): Border | undefined {
     const e = line && { line, color };
     return e ? { left: e, right: e, top: e, bottom: e } : undefined;
   }
@@ -288,6 +300,7 @@ class Renderer {
   sheet(name: string): Grid {
     const unique = this.claim(name);
     const g = new Grid(unique, this.layout, this.pageRows);
+    g.font = this.#font;
     const t = this.bodySheet;
     if (t) {
       stamp(g, t, this.layout.titleRows, (v) => this.fill(v, { sheet: unique }));
@@ -461,7 +474,7 @@ class Renderer {
   rows(g: Grid, rows: Piece[][][], col: number, cols: number, align: (Style["h"])[] = [], options: { heads?: number; areas?: Area[][]; widths?: (number | null)[]; widest?: number; where?: string; numbered?: Numbered; atLeast?: number } = {}): void {
     const { heads = 1, numbered, atLeast = 0 } = options;
     const areas = options.areas ?? rows.map((r, row) => r.map((_, i) => ({ row, col: i, rows: 1, cols: 1 })));
-    const look = this.#table;
+    const look = this.theme.table;
     const runs = rows.map((r, y) => (y < heads ? r.map((c) => c.map((p) => ({ ...p, bold: look.headBold, color: look.headColor }))) : r));
     // 横に結合したセルの文字は、1列の幅を決める材料にしない
     const alone = runs.map((r, y) => r.map((c, x) => (areas[y]![x]!.cols > 1 ? [] : c)));
@@ -556,7 +569,7 @@ class Renderer {
     const count = rows[0]!.length;
     if (count > cols) throw new SpecError(`列が ${count} 個ある表は、${cols} マスの幅に入りません。テーマの page.orientation を landscape にするか、page.columns を増やしてください`);
     const em = this.theme.text.size * 96 / 72;
-    const pad = 6 + this.#table.indent * INDENT;
+    const pad = 6 + this.theme.table.indent * INDENT;
     const units = (chars: number) => Math.max(1, Math.ceil((chars * em / 0.97 + pad) / this.layout.cellW));
     const cell = (i: number) => rows.map((r) => plain(r[i] ?? []));
     const natural = Array.from({ length: count }, (_, i) => units(Math.max(1, ...cell(i).flatMap((t) => t.split("\n").map((l) => textWidth(l, this.fixed))))));
@@ -667,7 +680,6 @@ class Renderer {
     if (head) Object.assign(e!, { grid: g, row: g.row + 1, page: 0 });
 
     this.#part = part;
-    this.#table = { ...this.theme.table, ...look.table };
     this.#columns = look.columns && { list: look.columns, found: new Set(), where: `テーマの sections.${part.name}.columns` };
     this.#filled = { node: nodes.findLast((n) => n.type === "table"), rows: look.rows ?? 0 };
     for (const n of nodes) {
@@ -684,11 +696,12 @@ class Renderer {
 
     const lost = this.#columns?.list.filter((c) => !this.#columns!.found.has(c)) ?? [];
     if (lost.length) this.warn(`${part.line} 行目: <section class="${part.name}"> の表に、テーマの columns に書かれた列がありません: ${lost.map((c) => c.label.replaceAll("\n", "")).join("、")}`);
-    if (part.name !== "toc" && part.name !== "revisions" && !Object.hasOwn(this.theme.sections, part.name)) {
+    if (RESERVED.get(part.name) === "held") {
+      this.warn(`${part.line} 行目: 「${part.name}」は、これから働きを付けるために空けてある名前です。いまは本文と同じように出力しますが、ほかの名前にしてください`);
+    } else if (!RESERVED.has(part.name) && !Object.hasOwn(this.theme.sections, part.name)) {
       this.warn(`${part.line} 行目: テーマの sections に「${part.name}」がないため、<section class="${part.name}"> は本文と同じ見た目にしました`);
     }
     this.#part = this.#columns = this.#filled = undefined;
-    this.#table = this.theme.table;
   }
 
   cover(): Grid {
@@ -802,13 +815,14 @@ class Renderer {
     if (doc.revisions.length) {
       const written = parts.some((p) => p.name === "revisions");
       this.warn(`front matter の revisions は非推奨で、次のメジャーバージョンで使えなくなります。${written ? "原稿に <section class=\"revisions\"> があるので使いませんでした。消してください" : "<section class=\"revisions\"> の中に、表で書いてください"}`);
-      if (s.revisions && !written) this.grids.push(this.revisions());
+      if (s.revisions && !written) this.grids.push(this.dressed("revisions", () => this.revisions()));
     }
     // 目次を原稿に書いていなければ、目次に載る最初のページの前に付ける
     let toc = s.toc && this.toc.some((e) => e.listed) && !parts.some((p) => p.name === "toc" || (p.name && p.nodes.some((n) => insertOf(n) === "toc")));
     for (const p of parts) {
-      if (toc && (!p.name || p.nodes.some((n) => this.headings.get(n)?.listed))) { this.grids.push(this.tocPage()); toc = false; }
-      if (p.name) this.section({ ...p, name: p.name }); else this.body(p);
+      if (toc && (!p.name || p.nodes.some((n) => this.headings.get(n)?.listed))) { this.grids.push(this.dressed("toc", () => this.tocPage())); toc = false; }
+      const { name } = p;
+      if (name) this.dressed(name, () => this.section({ ...p, name })); else this.body(p);
     }
 
     const all = this.grids;
